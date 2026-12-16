@@ -52,6 +52,7 @@ async function loadRefs() {
     db.q('dlv_merchants', {order: ['name', true]}), db.q('dlv_drivers', {order: ['name', true]})]);
   ST.dlv = {set: set[0] || {}, zones, merchants, drivers, partners: [], tpls: []};
   if (isAdmin()) ST.dlv.partners = await db.q('dlv_partners', {order: ['id', true]}).catch(() => []);
+  else if (can('dlv', 'edit')) ST.dlv.partners = await db.rpc('dlv_partner_list', {}).catch(() => []);
   if (isStaff()) ST.dlv.tpls = await db.q('dlv_export_tpls', {order: ['id', true]}).catch(() => []);
 }
 const D = () => ST.dlv || {set: {}, zones: [], merchants: [], drivers: [], partners: [], tpls: []};
@@ -251,7 +252,7 @@ async function parcelsView() {
       <select class="inl" data-dchg="bulkDrv"><option value="">تعيين مندوب…</option><option value="none">إلغاء التعيين</option>${D().drivers.filter(d => d.active).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>` : ''}
     <button class="btn sm" data-act="dlPrintSel">🖨 طباعة البوالص</button>
     <button class="btn sm" data-act="dlExport">⇩ تصدير Excel</button>
-    ${isAdmin() && D().partners.some(p => p.active) ? '<button class="btn sm" data-act="dlPartnerSend">↗ إرسال لشركة (API)</button>' : ''}
+    ${edit && D().partners.some(p => p.active) ? '<button class="btn sm" data-act="dlPartnerSend">↗ إرسال لشركة (API)</button>' : ''}
     <button class="btn sm ghost" data-act="dlSelNone">إلغاء التحديد</button>
   </div>` +
   (groups ? groupTable(groups, st.group, staff, mer) : table(cols, rows, 'ما في طرود بهالفلتر') +
@@ -352,7 +353,7 @@ function parcelForm(p) {
   const mid = staff ? (p.merchant_id || '') : ST.dlvAcc?.merchant_id;
   $('#mtitle').textContent = isNew ? 'إضافة طرد جديد' : 'تعديل الطرد ' + p.number;
   $('#mform').innerHTML = `
-   ${isNew ? `<details class="dl-paste"><summary>⚡ لصق سريع من رسالة واتساب</summary><textarea id="dlPaste" rows="3" placeholder="الصق رسالة الطلب: الاسم، الرقم، المنطقة، المبلغ…"></textarea><button class="btn sm" type="button" data-act="dlParse">عبّي الحقول</button></details>` : ''}
+   ${isNew ? `<details class="dl-paste"><summary>⚡ لصق سريع من رسالة واتساب</summary><textarea id="dlPaste" rows="3" placeholder="الصق رسالة الطلب: الاسم، الرقم، المنطقة، المبلغ…"></textarea><div class="row"><button class="btn sm pri" type="button" data-act="dlParseAI">🤖 عبّي بالذكاء الاصطناعي</button><button class="btn sm" type="button" data-act="dlParse">⚡ عبّي بسرعة</button></div></details>` : ''}
    <div class="fgrid">
     ${staff ? `<label class="fld" for="pf_m"><span>التاجر *</span><select id="pf_m" required><option value="">اختر التاجر…</option>${D().merchants.filter(m => m.active || m.id === p.merchant_id).map(m => `<option value="${m.id}" ${String(m.id) === String(mid) ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>` : `<div class="fld"><span>المرسل</span><b>${esc(mName(mid))}</b></div>`}
     <label class="fld" for="pf_ref"><span>رقم الطلب عند التاجر</span><input id="pf_ref" value="${esc(p.ref_no)}"></label>
@@ -493,6 +494,7 @@ function parseOrder(txt, zones) {
     const z = findZone(line);
     if (z && !o.address && line.split(/\s+/).length <= 8 && !/عدد|حبه|حبة|قطعه|قطعة/.test(line)) { o.address = line; o.zone = z; continue; }
     if (/^(ممنوع|بدون|قابل|يسمح|مسموح)\s/.test(nz(line)) && line.split(/\s+/).length <= 5) continue;
+    if (/^(اتصل|اتصال|كلم|التسليم|تسليم|الرجاء|يرجى|ملاحظه|ملاحظة|ملاحظات|قبل الساعه|بعد الساعه|الصبح|المسا)/.test(nz(line))) { o.notes = [o.notes, line.replace(/^(ملاحظه|ملاحظة|ملاحظات)\s*[:\-]?\s*/, '')].filter(Boolean).join(' - '); continue; }
     rest.push(line);
   }
   // الاسم: السطر اللي «شكله اسم شخص» أكثر، مش أول سطر (أحياناً المنتج بيجي أول)
@@ -514,15 +516,18 @@ function parseOrder(txt, zones) {
 }
 function quickParse(txt) {
   if (!String(txt || '').trim()) return;
-  const o = parseOrder(txt, D().zones);
+  fillParsed(parseOrder(txt, D().zones), '');
+}
+function fillParsed(o, tag) {
   const set = (id, v) => { const el = $(id); if (el && v != null && v !== '') el.value = v; };
   set('#pf_name', o.receiver_name); set('#pf_ph', o.receiver_phone); set('#pf_ph2', o.receiver_phone2); set('#pf_cod', o.cod_amount);
   set('#pf_addr', o.address); set('#pf_items', o.items); set('#pf_qty', o.qty); set('#pf_loc', o.location_url);
+  set('#pf_note', o.notes);
   if (o.inspection) $('#pf_insp').value = o.inspection; if (o.flags?.length) $$('input[name=pf_flag]').forEach(c => { if (o.flags.includes(c.value)) c.checked = true; });
   if (o.zone) { $('#dlZq').value = ''; $('#dlZsel').innerHTML = '<option value="">اختر المنطقة…</option>' + zoneOptions(o.zone.id); $('#dlZsel').value = o.zone.id; }
   $('#mform').dispatchEvent(new Event('input')); phoneCheck();
   const miss = [!o.receiver_name && 'الاسم', !o.receiver_phone && 'الرقم', o.cod_amount == null && 'المبلغ', !o.zone && 'المنطقة'].filter(Boolean);
-  toast(miss.length ? 'تعبّت الحقول. ما لقيت: ' + miss.join('، ') + ' — كمّلها بإيدك' : 'تعبّت كل الحقول، راجعها قبل الحفظ', !!miss.length);
+  toast(tag + (miss.length ? 'تعبّت الحقول. ما لقيت: ' + miss.join('، ') + ' — كمّلها بإيدك' : 'تعبّت كل الحقول، راجعها قبل الحفظ'), !!miss.length);
 }
 K.dlvParseOrder = parseOrder;
 
@@ -828,6 +833,18 @@ Object.assign(A, {
   dlEdit: async id => { closeM(); if (!ST.dlv.prices) await loadPrices(); const [p] = await db.q('dlv_parcels', {eq: {id}}); parcelForm(p); },
   dlInfo: id => parcelInfo(id),
   dlParse: () => quickParse($('#dlPaste')?.value),
+  dlParseAI: async () => {
+    const txt = $('#dlPaste')?.value; if (!String(txt || '').trim()) return toast('الصق الرسالة أول', true);
+    const b = $('[data-act=dlParseAI]'); if (b) { b.disabled = true; b.textContent = '🤖 بيقرأ الرسالة…'; }
+    try {
+      const r = await db.fn('dlv-ai-parse', {text: txt});
+      const local = parseOrder(txt, D().zones);
+      // اللي ما لقاه الذكاء الاصطناعي بنكمّله من القراءة العادية
+      fillParsed({...local, ...Object.fromEntries(Object.entries(r).filter(([, v]) => v != null && v !== '')), zone: zObj(r.zone_id) || local.zone,
+        flags: r.flags?.length ? r.flags : local.flags, inspection: r.inspection || local.inspection}, '🤖 ');
+    } catch (e) { quickParse(txt); toast('الذكاء الاصطناعي ما زبط (' + e.message + ') — عبّيتها بالقراءة العادية، راجعها', true); }
+    finally { if (b) { b.disabled = false; b.textContent = '🤖 عبّي بالذكاء الاصطناعي'; } }
+  },
   dlCopy: () => { const p = ST.dlvLast; if (p) copyText([`طرد #${p.number}`, `${p.receiver_name} - ${p.receiver_phone}`, zName(p.zone_id) + (p.address ? '، ' + p.address : ''), `المطلوب: ${fmt(p.cod_amount)} د.أ`, p.items || ''].filter(Boolean).join('\n')); },
   dlDel: async (id, b) => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟ اضغط مرة ثانية'; return; } await db.del('dlv_parcels', {id}); closeM(); toast('انحذف الطرد'); rer(); },
   dlStatus: async (id, b) => { closeM(); await changeStatus([N(id)], b.dataset.st); },
