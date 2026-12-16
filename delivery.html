@@ -32,6 +32,16 @@
 </div>
 <div id="modal" hidden><div class="sheet" role="dialog" aria-modal="true"><h2 id="mtitle"></h2><form id="mform"></form></div></div>
 <div id="toast" hidden></div>
+<div id="bootld" style="position:fixed;inset:0;display:grid;place-items:center;background:var(--bg,#f2f4f1);z-index:50"><div style="text-align:center;font:15px 'IBM Plex Sans Arabic',Tahoma,sans-serif;color:var(--muted,#5b6965)"><div style="width:38px;height:38px;margin:0 auto 12px;border:4px solid var(--line,#d6ddd8);border-top-color:var(--brand,#0f4c45);border-radius:50%;animation:bl 0.8s linear infinite"></div><p id="bootmsg" style="margin:0">جاري التحميل…</p></div></div>
+<style>@keyframes bl{to{transform:rotate(360deg)}}</style>
+<script>
+(() => {
+  const done = () => { const a = document.querySelector('.app'), l = document.getElementById('login');
+    if ((a && !a.hidden) || (l && !l.hidden)) { document.getElementById('bootld')?.remove(); o.disconnect(); } };
+  const o = new MutationObserver(done); o.observe(document.body, {attributes: true, subtree: true, attributeFilter: ['hidden']});
+  setTimeout(() => { const m = document.getElementById('bootmsg'); if (m) m.textContent = 'التحميل طوّل… تأكد من الإنترنت وحدّث الصفحة'; }, 15000);
+})();
+</script>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
