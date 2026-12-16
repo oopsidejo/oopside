@@ -270,7 +270,7 @@ const areasFor = c => ST.settings?.areas?.[c] || [];
 async function showLogin(msg) {
   $('.app').hidden = true; const el = $('#login'); el.hidden = false;
   let setup = false; try { setup = await db.rpc('needs_setup'); } catch (e) {}
-  let company = 'صابر أونلاين', logo = ''; try { const st = (await db.q('settings', {eq: {id: 1}, select: 'company,logo'}))[0]; company = st?.company || company; logo = st?.logo || ''; } catch (e) { try { company = (await db.q('settings', {eq: {id: 1}}))[0]?.company || company; } catch (e2) {} }
+  let company = K.dlvOnly ? (window.DLV_NAME || 'صابر للتوصيل') : 'صابر أونلاين', logo = ''; try { const st = (await db.q('settings', {eq: {id: 1}, select: 'company,logo'}))[0]; if (!K.dlvOnly) { company = st?.company || company; logo = st?.logo || ''; } } catch (e) { try { if (!K.dlvOnly) company = (await db.q('settings', {eq: {id: 1}}))[0]?.company || company; } catch (e2) {} }
   el.innerHTML = `<div class="lwrap"><div class="lside">${(setIcon(logo), '')}<div class="logo" style="padding:0"><i class="${logo ? 'img' : ''}">${logo ? `<img src="${esc(logo)}" alt="">` : 'ص'}</i><div>${esc(company)}<small>نظام إدارة الشركة</small></div></div>
     <h1>${setup ? 'أهلين، خلينا نجهز حساب المدير' : 'أهلين، سجّل دخولك'}</h1>
     <p>${setup ? 'هاد أول تشغيل للنظام. اعمل حساب المدير العام بنفس الإيميل اللي كتبته بملف قاعدة البيانات.' : 'كل موظف إله حساب خاص، وبيشوف بس الأقسام اللي إله صلاحية عليها.'}</p>
@@ -340,22 +340,25 @@ async function enter(user, fresh) {
     await db.signOut(); me = null;
     return showLogin(setupFail ? 'حسابك انعمل بس لسا مش مفعّل. اطلب من المدير يفعّله ويعطيك صلاحيات' : 'الحساب مش موجود أو موقوف');
   }
+  if (!K.dlvOnly && /توصيل$/.test(me.role || '')) { location.replace('delivery.html'); return; }
   if (fresh) db.rpc('touch_login').catch(() => {});
   await loadBase();
+  for (const f of K.onEnterAwait || []) { try { await f(); } catch (e) {} }
   try { db.live(onLive); } catch (e) {}
   for (const f of K.onEnter) { try { f(); } catch (e) {} }
   if (isClient()) { ui.view = 'portal'; $('#login').hidden = true; $('.app').hidden = false; return render(); }
   const wl = wsList();
+  if (!K.dlvOnly && !wl.length && K.dlvLink && can('dlv')) { location.replace('delivery.html'); return; }
   ui.ws = lsGet('saber-ws-' + me.id); if (!wl.includes(ui.ws)) ui.ws = '';
   if (wl.length > 1 && (fresh || !ui.ws)) return showWsChooser(wl);
-  goWs(ui.ws || wl[0] || 'store', true);
+  goWs(ui.ws || wl[0] || (K.dlvOnly ? 'dlv' : 'store'), true);
 }
 /* ---------- اختيار مساحة الشغل ---------- */
-const wsList = () => isClient() ? [] : [...(STORE_ONLY.some(k => can(k)) ? ['store'] : []), ...(can('agency') || can('leads') || can('oops') ? ['agency'] : [])];
-const logoOf = w => (w === 'agency' ? ST.settings?.agency_logo : ST.settings?.logo) || '';
+const wsList = () => isClient() ? [] : K.dlvOnly ? (K.dlvOn && K.dlvOn() ? ['dlv'] : []) : [...(STORE_ONLY.some(k => can(k)) ? ['store'] : []), ...(can('agency') || can('leads') || can('oops') ? ['agency'] : []), ...(K.dlvOn && K.dlvOn() ? ['dlv'] : [])];
+const logoOf = w => (w === 'agency' ? ST.settings?.agency_logo : w === 'dlv' ? (ST.dlv?.set?.logo_url || ST.settings?.logo) : ST.settings?.logo) || '';
 const markHtml = (w, letter) => logoOf(w) ? `<img src="${esc(logoOf(w))}" alt="">` : esc(letter);
 const setIcon = url => { let l = document.querySelector('link[rel=icon]'); if (!l) { l = document.createElement('link'); l.rel = 'icon'; document.head.appendChild(l); } const v = url || 'favicon.png'; if (l.getAttribute('href') !== v) l.setAttribute('href', v); };
-const wsName = w => w === 'agency' ? (ST.settings?.agency_name || WS.agency.name) : (ST.settings?.company || WS.store.name);
+const wsName = w => w === 'agency' ? (ST.settings?.agency_name || WS.agency.name) : w === 'dlv' ? (ST.dlv?.set?.company_name || WS.dlv?.name || 'شركة التوصيل') : (ST.settings?.company || WS.store.name);
 function showWsChooser(wl) {
   $('.app').hidden = true; const el = $('#login'); el.hidden = false;
   el.innerHTML = `<div class="wspick"><h1>أهلين ${esc(me?.name || '')}، وين بدك تشتغل هلأ؟</h1><p class="m">كل قسم إله شاشاته وحساباته لحال. بتقدر تبدّل بأي وقت من الزر اللي فوق.</p>
@@ -370,7 +373,7 @@ function goWs(w, keep) {
   $('#login').hidden = true; $('.app').hidden = false;
   const allowed = NAVS[w].flatMap(g => g[1]).filter(k => can(k));
   if (!keep || !allowed.includes(ui.view)) ui.view = w === 'agency' ? (allowed.find(k => !PERSONAL.has(k)) || allowed[0] || 'mytasks')
-    : can('inbox', 'edit') && !can('dash') ? 'inbox' : (allowed.find(k => !PERSONAL.has(k)) || allowed[0] || 'dash');
+    : w === 'store' && can('inbox', 'edit') && !can('dash') ? 'inbox' : (allowed.find(k => !PERSONAL.has(k)) || allowed[0] || 'dash');
   render(); window.scrollTo?.(0, 0);
 }
 async function logout() { for (const f of K.onLogout) { try { f(); } catch (e) {} } await db.signOut(); me = null; ui.view = 'dash'; ui.opage = ''; closeM(); showLogin(); }
@@ -415,12 +418,12 @@ async function render(soft) {
   const seq = ++renderSeq;
   const ws = ui.ws || 'store', wl = wsList();
   $('#coName').textContent = isClient() ? (ST.settings?.agency_name || ST.settings?.company || 'صابر أونلاين') : wsName(ws);
-  const lw = isClient() ? 'agency' : ws, li = $('.app .logo i'); if (li) { li.className = logoOf(lw) ? 'img' : ''; li.innerHTML = markHtml(lw, lw === 'agency' ? 'و' : 'ص'); }
+  const lw = isClient() ? 'agency' : ws, li = $('.app .logo i'); if (li) { li.className = logoOf(lw) ? 'img' : ''; li.innerHTML = markHtml(lw, WS[lw]?.mark || 'ص'); }
   document.title = (isClient() ? (ST.settings?.agency_name || '') : wsName(ws)) || 'صابر أونلاين';
   setIcon(logoOf(lw));
   const bar = $('#wsbar');
   if (bar) { bar.hidden = isClient(); const other = wl.find(w => w !== ws);
-    bar.innerHTML = `<div class="wsin"><i class="${logoOf(ws) ? 'img' : ''}">${markHtml(ws, WS[ws].mark)}</i><div><small>إنت هلأ بـ</small><b>${esc(wsName(ws))}</b></div></div>${other ? `<button class="btn sm wsbtn" data-act="switchWs" type="button"><span aria-hidden="true">⇄</span> روح لـ${esc(wsName(other))}</button>` : ''}`; }
+    bar.innerHTML = `<div class="wsin"><i class="${logoOf(ws) ? 'img' : ''}">${markHtml(ws, WS[ws].mark)}</i><div><small>إنت هلأ بـ</small><b>${esc(wsName(ws))}</b></div></div>${other ? `<button class="btn sm wsbtn" data-act="switchWs" type="button"><span aria-hidden="true">⇄</span> ${wl.length > 2 ? 'بدّل القسم' : 'روح لـ' + esc(wsName(other))}</button>` : ''}${K.dlvLink && can('dlv') ? '<a class="btn sm wsbtn" href="delivery.html">🚚 شركة التوصيل ↗</a>' : ''}${K.dlvOnly && (STORE_ONLY.some(k => can(k)) || can('agency') || can('leads')) ? '<a class="btn sm wsbtn" href="index.html">↩ النظام الرئيسي</a>' : ''}`; }
   $('#me').innerHTML = `<div><b>${esc(me.name || me.email)}</b><small>${esc(me.role)}${K.statusLine ? ' · ' + K.statusLine : ''}</small></div><div class="row" style="gap:4px"><button data-act="myPw">كلمة السر</button><button data-act="logout">خروج</button></div>`;
   const nav = isClient() ? [['', ['portal']]] : NAVS[ws].map(([g, ks]) => [g, ks.filter(k => can(k))]).filter(g => g[1].length);
   $('#nav').innerHTML = nav.map(([g, ks]) => `<div class="grp">${g}</div>` + ks.map(k => `<button class="${ui.view === k || (k === 'agency' && ui.view === 'client') || (k === 'oreq' && ui.view === 'oreqd') || (k === 'docs' && ui.view === 'ctd') ? 'on' : ''}" data-act="go" data-id="${k}"><span>${SEC_NAME[k]}</span>${K.badges[k] ? `<em class="${K.badgeRed[k] ? 'red' : ''}">${K.badges[k]}</em>` : ''}</button>`).join('')).join('');
@@ -769,7 +772,7 @@ const A = {
   ofilter: s => { ui.ofilter = s; render(); }, clearSearch: () => { ui.search = ''; render(); },
   delTab: k => { ui.delTab = k; render(); }, invTab: k => { ui.invTab = k; render(); },
   orderForm: () => openOrderForm(),
-  switchWs: () => { const o = wsList().find(w => w !== ui.ws); if (o) { closeM(); goWs(o); toast('إنت هلأ بـ' + wsName(o)); } },
+  switchWs: () => { const wl = wsList(); if (wl.length > 2) { closeM(); return showWsChooser(wl); } const o = wl.find(w => w !== ui.ws); if (o) { closeM(); goWs(o); toast('إنت هلأ بـ' + wsName(o)); } },
   setPage: async id => {
     const [o] = await db.q('v_orders', {eq: {id}});
     openForm('صفحة الطلب #' + o.no, [{k:'pg', l:'الصفحة', t:'select', opts: [['', 'بدون صفحة'], ...(ST.pages || []).map(p => [p.id, p.name])], wide: 1}], {pg: o.sales_page_id || ''},
@@ -903,7 +906,7 @@ function boot() {
   const impl = supaDb(c);
   start(impl, link).then(() => { if (location.hash || /type=|error_code=/.test(location.search)) history.replaceState(null, '', location.pathname); });
 }
-Object.assign(K, {$, $$, esc, N, fmt, jd, pct, sum, today, addDays, monthOf, monthEnd, fmtDT, dayName, cleanPhone, PHONE_RE,
+Object.assign(K, {dlvOnly: !!window.DLV_ONLY, ALIAS, showWsChooser, onEnterAwait: K.onEnterAwait || [], $, $$, esc, N, fmt, jd, pct, sum, today, addDays, monthOf, monthEnd, fmtDT, dayName, cleanPhone, PHONE_RE,
   STATUSES, ST_CLS, SOURCES, COLORS, SECTIONS, SEC_NAME, NAV, NAVS, WS, wsList, wsName, logoOf, goWs, lsGet, lsSet, pageName, TEMPLATES, TPL_DESC, PERSONAL, ACT_SEC, V, A, ST, ui,
   pill, kpi, head, table, chips, toast, openForm, openInfo, closeM, copyText, can, perm, isAdmin, isClient, render, softRender,
   openOrderForm, arabicErr, P, cities, feeFor, shrink, applyPerms,

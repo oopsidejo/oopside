@@ -1,0 +1,915 @@
+/* صابر أونلاين ERP — فرع شركة التوصيل
+   مساحة شغل ثالثة جنب المتجر والوكالة: طرود، تجار، مناديب، بوالص، كشوفات، تصدير Excel لشركات ثانية.
+   التاجر والمندوب إلهم دخول خاص (إيميل + كلمة سر) وبيشوفوا بس شغلهم. الحماية كلها بقاعدة البيانات (supabase/delivery.sql). */
+(() => {
+'use strict';
+const K = window.App._;
+const {$, $$, esc, N, fmt, pill, kpi, head, table, toast, openForm, openInfo, closeM, copyText, can, isAdmin, V, A, ST, ui,
+  ACT_SEC, SEC_NAME, NAVS, WS, SECTIONS, TEMPLATES, TPL_DESC, ALIAS, today, addDays, monthOf, monthEnd, fmtDT, dayName, cleanPhone, PHONE_RE} = K;
+const db = new Proxy({}, {get: (_, k) => { const d = K.db; const v = d[k]; return typeof v === 'function' ? v.bind(d) : v; }});
+const jd = n => fmt(n) + ' د.أ';
+
+/* ================= التسجيل بالنظام ================= */
+WS.dlv = {name: 'شركة التوصيل', mark: 'ت', sub: 'الطرود والتجار والمناديب والبوالص والكشوفات'};
+const NAV_STAFF = [['اليومي', ['dlvdash', 'dlvparcels']], ['المالية', ['dlvstmt']],
+  ['الإعداد', ['dlvmerch', 'dlvdrivers', 'dlvzones', 'dlvexport', 'dlvpartners', 'dlvset', ...(K.dlvOnly ? ['users'] : [])]]];
+const NAV_MER = [['حسابي', ['dlvmdash', 'dlvmparcels', 'dlvmstmt']]];
+const NAV_DRV = [['شغلي', ['dlvdrv', 'dlvdstmt']]];
+NAVS.dlv = NAV_STAFF;
+Object.assign(SEC_NAME, {dlv: 'شركة التوصيل (الفرع)', dlvdash: 'ملخص التوصيل', dlvparcels: 'الطرود', dlvstmt: 'الكشوفات المالية', dlvmerch: 'التجار والأسعار',
+  dlvdrivers: 'المناديب والعمولات', dlvzones: 'المناطق', dlvexport: 'تصدير لشركات ثانية', dlvpartners: 'ربط API بشركات', dlvset: 'إعدادات التوصيل',
+  dlvmdash: 'ملخصي', dlvmparcels: 'طرودي', dlvmstmt: 'كشوفاتي', dlvdrv: 'مهامي', dlvdstmt: 'كشوفاتي'});
+if (!SECTIONS.some(s => s[0] === 'dlv')) SECTIONS.push(['dlv', 'شركة التوصيل (الفرع)']);
+['dlvdash', 'dlvparcels', 'dlvstmt', 'dlvmerch', 'dlvdrivers', 'dlvzones', 'dlvexport'].forEach(k => ALIAS[k] = 'dlv');
+['dlvpartners', 'dlvset'].forEach(k => ALIAS[k] = 'dlvadm');
+['dlvmdash', 'dlvmparcels', 'dlvmstmt'].forEach(k => ALIAS[k] = 'dlvmer');
+['dlvdrv', 'dlvdstmt'].forEach(k => ALIAS[k] = 'dlvdrv');
+TEMPLATES['موظف توصيل'] = {dlv: 'edit'}; TPL_DESC['موظف توصيل'] = 'فرع التوصيل كامل: الطرود والطباعة والمناديب والكشوفات (بدون حذف أو إعدادات)';
+TEMPLATES['محاسب توصيل'] = {dlv: 'view'}; TPL_DESC['محاسب توصيل'] = 'فرع التوصيل عرض فقط: الطرود والكشوفات والتقارير';
+const EDIT_ACTS = ['dlBulkSt', 'dlBulkDrv', 'dlScan', 'dlMerch', 'dlPrices', 'dlDrv', 'dlZone', 'dlZones', 'dlTpl', 'dlTplDel', 'dlMkSt', 'dlStatus', 'dlPartnerSend'];
+EDIT_ACTS.forEach(a => ACT_SEC[a] = 'dlv');
+['dlLogin', 'dlPartner', 'dlSaveSet', 'dlDelSt'].forEach(a => ACT_SEC[a] = 'dlvadm');
+K.liveIgnore.add('dlv_parcels'); K.liveIgnore.add('dlv_statements');
+['dlvdash', 'dlvparcels', 'dlvmdash', 'dlvmparcels', 'dlvdrv', 'dlvstmt'].forEach(v => K.liveViews[v] = ['dlv_parcels', 'dlv_statements']);
+
+K.dlvOn = () => can('dlv') || !!ST.dlvAcc;
+const R = () => can('dlv', 'edit') ? 'staff' : can('dlv') ? 'viewer' : ST.dlvAcc?.kind || null;
+const isStaff = () => ['staff', 'viewer'].includes(R());
+
+K.onEnterAwait.push(async () => {
+  ST.dlvAcc = null; ST.dlv = null; NAVS.dlv = NAV_STAFF;
+  const me = K.me; if (!me) return;
+  try { ST.dlvAcc = (await db.q('dlv_accounts', {eq: {user_id: me.id}}))[0] || null; } catch (e) { ST.dlvAcc = null; }
+  if (ST.dlvAcc && !can('dlv')) {
+    me.perms = {...(me.perms || {}), [ST.dlvAcc.kind === 'merchant' ? 'dlvmer' : 'dlvdrv']: 'edit'};
+    NAVS.dlv = ST.dlvAcc.kind === 'merchant' ? NAV_MER : NAV_DRV;
+  }
+  if (K.dlvOn()) await loadRefs().catch(() => {});
+});
+async function loadRefs() {
+  const [set, zones, merchants, drivers] = await Promise.all([
+    db.q('dlv_settings', {eq: {id: 1}}), db.q('dlv_zones', {order: ['city', true], order2: ['area', true]}),
+    db.q('dlv_merchants', {order: ['name', true]}), db.q('dlv_drivers', {order: ['name', true]})]);
+  ST.dlv = {set: set[0] || {}, zones, merchants, drivers, partners: [], tpls: []};
+  if (isAdmin()) ST.dlv.partners = await db.q('dlv_partners', {order: ['id', true]}).catch(() => []);
+  if (isStaff()) ST.dlv.tpls = await db.q('dlv_export_tpls', {order: ['id', true]}).catch(() => []);
+}
+const D = () => ST.dlv || {set: {}, zones: [], merchants: [], drivers: [], partners: [], tpls: []};
+
+/* ================= ثوابت ومساعدات ================= */
+const STS = {review: ['قيد المراجعة', 'info'], printed: ['تم الطباعة', 'brand'], out: ['قيد التوصيل', 'warn'], delivered: ['تم التوصيل', 'good'],
+  postponed: ['مؤجل', 'warn'], rejected: ['رفض الاستلام', 'bad'], cancelled: ['ملغي', '']};
+const SK = Object.keys(STS);
+const sl = k => D().set.status_labels?.[k] || STS[k]?.[0] || k;
+const sp = k => pill(sl(k), STS[k]?.[1]);
+const SERV = {normal: 'عادي', express: 'مستعجل', exchange: 'تبديل'};
+const SRC = {admin: 'الإدارة', merchant: 'التاجر', api: 'API', import: 'استيراد'};
+const REASONS = {postponed: ['الزبون طلب تأجيل', 'ما رد على التلفون', 'مغلق / خارج التغطية', 'مش بالبيت', 'العنوان مش واضح'],
+  rejected: ['رفض الاستلام', 'السعر مش متفق عليه', 'البضاعة مش مطابقة', 'الزبون ما طلب', 'بدو يفتح الطرد قبل الدفع'],
+  cancelled: ['إلغاء من التاجر', 'إلغاء من الزبون', 'طلب مكرر', 'رقم غلط']};
+const byId = (arr, id) => arr.find(x => String(x.id) === String(id));
+const mName = id => byId(D().merchants, id)?.name || '—';
+const dName = id => id ? (byId(D().drivers, id)?.name || '—') : '—';
+const zObj = id => byId(D().zones, id);
+const isGov = z => z && z.area === z.city;
+const zName = id => { const z = zObj(id); return !z ? '—' : isGov(z) ? z.city : `${z.city} - ${z.area}`; };
+const due = p => p.status === 'delivered' ? N(p.collected_amount ?? p.cod_amount) - N(p.delivery_fee) : p.status === 'rejected' ? -N(p.return_fee) : 0;
+const waLink = ph => 'https://wa.me/' + String(ph || '').replace(/\D/g, '').replace(/^0/, '962');
+const cityList = () => [...new Set(D().zones.map(z => z.city))];
+const lsGet = k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
+function loadScript(src) {
+  return new Promise((res, rej) => { if ([...document.scripts].some(s => s.src.endsWith(src))) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('ما قدرت أحمّل ' + src)); document.head.appendChild(s); });
+}
+async function parcelsByIds(ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 300) out.push(...await db.q('dlv_parcels', {in: {id: ids.slice(i, i + 300)}}));
+  return out.sort((a, b) => a.number - b.number);
+}
+// شجرة المناطق لقائمة الاختيار (كل المناطق تنزل، مع بحث)
+function zoneOptions(sel, filter = '') {
+  const t = filter.trim(), ok = z => (z.active || String(z.id) === String(sel)) && (!t || (z.city + ' ' + z.area).includes(t));
+  const opt = (z, l) => `<option value="${z.id}" ${String(z.id) === String(sel) ? 'selected' : ''}>${esc(l)}</option>`;
+  const areas = cityList().map(c => { const zs = D().zones.filter(z => z.city === c && !isGov(z) && ok(z)); return zs.length ? `<optgroup label="${esc(c)}">${zs.map(z => opt(z, z.area)).join('')}</optgroup>` : ''; }).join('');
+  const govs = D().zones.filter(z => isGov(z) && ok(z));
+  return areas + (govs.length ? `<optgroup label="المحافظات">${govs.map(z => opt(z, z.city)).join('')}</optgroup>` : '');
+}
+
+/* ================= الفلترة ================= */
+const emptyF = () => ({q: '', status: [], merchant: [], driver: [], city: [], zone: [], df: 'created_at', preset: 'all', from: '', to: '',
+  cod_min: '', cod_max: '', service: '', source: '', partner: '', assigned: '', driver_settled: '', merchant_paid: '', returned: '', exported: '', stuck: ''});
+const PRESETS = {all: 'كل الأوقات', today: 'اليوم', yesterday: 'أمس', d7: 'آخر 7 أيام', month: 'هذا الشهر', last_month: 'الشهر الماضي', custom: 'من - إلى'};
+const DFS = {created_at: 'تاريخ الإنشاء', delivered_at: 'تاريخ التوصيل', out_at: 'تاريخ الخروج للتوصيل', updated_at: 'آخر تحديث'};
+const GROUPS = {'': 'بدون تجميع', created_day: 'تاريخ الإنشاء (يومي)', created_month: 'تاريخ الإنشاء (شهري)', delivered_day: 'تاريخ التوصيل (يومي)',
+  delivered_month: 'تاريخ التوصيل (شهري)', status: 'الحالة', merchant: 'التاجر', driver: 'المندوب', city: 'المدينة', zone: 'المنطقة'};
+const SORTS = {number_desc: 'الأحدث أولاً', number_asc: 'الأقدم أولاً', updated_desc: 'آخر تحديث', cod_desc: 'المبلغ الأعلى', cod_asc: 'المبلغ الأقل', name_asc: 'اسم المستلم'};
+const LS = {list: {f: emptyF(), page: 0, size: 50, sort: 'number_desc', group: '', adv: false}, sel: new Set(), allSel: false};
+const dl = () => LS.list;
+function serverF(f) {
+  const o = {...f}; const t = today();
+  const r = {today: [t, t], yesterday: [addDays(t, -1), addDays(t, -1)], d7: [addDays(t, -6), t], month: [monthOf(t) + '-01', t]};
+  if (f.preset === 'last_month') { const lm = monthOf(addDays(monthOf(t) + '-01', -1)); r.last_month = [lm + '-01', monthEnd(lm)]; }
+  if (r[f.preset]) [o.from, o.to] = r[f.preset]; else if (f.preset !== 'custom') { o.from = ''; o.to = ''; }
+  const nums = String(f.q || '').trim().split(/[\s,،]+/).filter(Boolean);
+  if (nums.length > 1 && nums.every(x => /^\d+$/.test(x))) { o.numbers = nums; o.q = ''; } else o.q = String(f.q || '').trim();
+  if (R() === 'merchant') o.merchant = [];
+  delete o.preset; return o;
+}
+const activeCount = f => ['merchant', 'driver', 'city', 'zone'].filter(k => f[k].length).length +
+  ['cod_min', 'cod_max', 'service', 'source', 'partner', 'assigned', 'driver_settled', 'merchant_paid', 'returned', 'exported', 'stuck'].filter(k => f[k]).length;
+
+function multiDD(label, key, items, sel) {
+  return `<details class="dlms" data-ms="${key}"><summary><span>${label}</span><b>${sel.length ? sel.length + ' محدد' : 'الكل'}</b></summary><div>
+    ${items.length > 8 ? '<input class="inl dlms-q" placeholder="بحث…">' : ''}${items.map(([v, l]) => `<label><input type="checkbox" value="${esc(v)}" ${sel.includes(String(v)) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></details>`;
+}
+function sel1(label, key, map, val) {
+  return `<label class="fld"><span>${label}</span><select data-fs="${key}"><option value="">الكل</option>${Object.entries(map).map(([k, v]) => `<option value="${esc(k)}" ${String(val) === String(k) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`;
+}
+function readAdv() {
+  const f = dl().f;
+  $$('[data-ms]').forEach(d => { f[d.dataset.ms] = [...d.querySelectorAll('input[type=checkbox]:checked')].map(x => x.value); });
+  $$('[data-fs]').forEach(x => { f[x.dataset.fs] = x.value; });
+}
+
+/* ================= لوحة التحكم ================= */
+let dashF = {merchant: '', preset: 'month'};
+V.dlvdash = V.dlvmdash = async () => {
+  const role = R(), mer = role === 'merchant';
+  const f = serverF({...emptyF(), preset: dashF.preset, merchant: dashF.merchant && !mer ? [dashF.merchant] : []});
+  const d = await db.rpc('dlv_dash', {f});
+  const bs = k => d.by_status?.[k] || {n: 0, cod: 0};
+  const closed = bs('delivered').n + bs('rejected').n + bs('cancelled').n;
+  const goF = (o) => `data-act="dlGoF" data-id='${esc(JSON.stringify(o))}'`;
+  return head(mer ? 'أهلين ' + esc(mName(ST.dlvAcc?.merchant_id)) : 'ملخص التوصيل', `${PRESETS[dashF.preset]} · ${d.total} طرد`,
+      `${!mer ? `<select class="inl" data-dchg="dashM"><option value="">كل التجار</option>${D().merchants.map(m => `<option value="${m.id}" ${String(m.id) === dashF.merchant ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>` : ''}
+       <select class="inl" data-dchg="dashP">${Object.entries(PRESETS).filter(([k]) => k !== 'custom').map(([k, v]) => `<option value="${k}" ${k === dashF.preset ? 'selected' : ''}>${v}</option>`).join('')}</select>
+       ${role !== 'viewer' ? '<button class="btn pri" data-act="dlNew">+ طرد جديد</button>' : ''}`) +
+    (N(d.stuck) && !mer ? `<div class="dl-alert" ${goF({stuck: '1'})}><b>⚠ ${d.stuck} طرد عالق</b> — قيد التوصيل من زمان، أو مؤجل وموعده اليوم. اضغط لتشوفهم</div>` : '') +
+    `<div class="kpis">
+      <a class="kpi hl dl-k" ${goF({status: ['out', 'postponed']})}><span>طرود قيد التسليم</span><b>${jd(d.in_delivery)}</b><small>${bs('out').n + bs('postponed').n} طرد</small></a>
+      <a class="kpi dl-k" ${goF({status: ['delivered'], driver_settled: 'no'})}><span>${mer ? 'محصّل وبانتظار التسوية' : 'كاش مع المناديب'}</span><b>${jd(d.with_drivers)}</b></a>
+      <a class="kpi dl-k" ${goF({merchant_paid: 'no', driver_settled: 'yes'})}><span>${mer ? 'رصيدك الجاهز للصرف' : 'جاهز للدفع للتجار'}</span><b>${jd(d.ready_merchants)}</b></a>
+      <a class="kpi dl-k" ${goF({merchant_paid: 'yes'})}><span>${mer ? 'انصرفلك' : 'انصرف للتجار'}</span><b>${jd(d.paid_merchants)}</b></a>
+      ${!mer ? kpi('ربح التوصيل (صافي)', jd(d.profit), 'أجور التوصيل والرواجع ناقص العمولات') : ''}
+      ${kpi('مستوى الخدمة', closed ? Math.round(bs('delivered').n / closed * 100) + '%' : '—', 'نسبة التسليم من الطرود المسكّرة')}
+    </div>
+    <div class="dl-stats">${SK.map(k => `<a class="dl-stat st-${k}" ${goF({status: [k]})}><small>${jd(bs(k).cod)}</small><b>${bs(k).n}</b><span>${sl(k)}</span></a>`).join('')}
+      <a class="dl-stat st-ret" ${goF({returned: 'no'})}><small>بالمستودع</small><b>${d.returns_wh}</b><span>رواجع لازم ترجع</span></a></div>` +
+    (!mer && d.drivers?.length ? `<div class="card"><h2>المناديب</h2>${table([{h: 'المندوب', f: x => `<b>${esc(x.name)}</b>`}, {h: 'قيد التوصيل', f: x => x.out_n}, {h: 'سلّم', f: x => x.del_n},
+      {h: 'رفض', f: x => x.rej_n}, {h: 'مؤجل', f: x => x.post_n}, {h: 'كاش معه', f: x => `<b>${jd(x.cash)}</b>`}], d.drivers)}</div>` : '');
+};
+
+/* ================= الطرود ================= */
+V.dlvparcels = V.dlvmparcels = async () => {
+  const role = R(), staff = isStaff(), edit = role === 'staff', mer = role === 'merchant', st = dl(), f = st.f;
+  const sf = serverF(f);
+  const res = await db.rpc('dlv_search', {f: sf, lim: st.size, off: st.page * st.size, sort: st.sort});
+  const groups = st.group ? await db.rpc('dlv_group', {f: sf, by: st.group}) : null;
+  const rows = res.rows || [], total = N(res.total), pages = Math.max(1, Math.ceil(total / st.size));
+  LS.lastTotal = total;
+  const counts = res.counts || {}, allCount = Object.values(counts).reduce((a, b) => a + N(b), 0);
+  const saved = lsGet('dlv-saved-filters') || {};
+  const ac = activeCount(f);
+  const cols = [
+    {h: '<input type="checkbox" data-dchg="selPage" aria-label="تحديد الصفحة">', f: p => `<input type="checkbox" data-dsel="${p.id}" ${LS.sel.has(p.id) ? 'checked' : ''}>`},
+    {h: 'رقم الطرد', f: p => `<button class="btn sm" data-act="dlInfo" data-id="${p.id}">${p.number}</button>${p.service_type !== 'normal' ? ' ' + pill(SERV[p.service_type], 'brand') : ''}${p.exported_at ? ' ' + pill('مُصدّر', 'info') : ''}`},
+    ...(staff ? [{h: 'التاجر', f: p => esc(mName(p.merchant_id))}] : []),
+    {h: 'المستلم', f: p => `${esc(p.receiver_name)}<br><small class="m" dir="ltr">${esc(p.receiver_phone)}</small>`},
+    {h: 'المنطقة', f: p => esc(zName(p.zone_id))},
+    {h: 'التحصيل', f: p => `<b>${jd(p.cod_amount)}</b><br><small class="m">توصيل ${fmt(p.delivery_fee)}</small>`},
+    {h: 'الحالة', f: p => sp(p.status) + (p.status === 'postponed' && p.postponed_to ? `<br><small class="m">لـ ${p.postponed_to}</small>` : '') + (p.return_statement_id ? '<br><small class="m">رجع للتاجر</small>' : '')},
+    ...(staff ? [{h: 'المندوب', f: p => p.driver_id ? esc(dName(p.driver_id)) : '<small class="m">—</small>'}] : []),
+    {h: 'التاريخ', f: p => `<small>${fmtDT(p.created_at)}</small>`},
+    {h: '', f: p => `<button class="btn sm" data-act="dlPrint" data-id="${p.id}" title="طباعة">🖨</button>${(edit || (mer && p.status === 'review')) ? ` <button class="btn sm" data-act="dlEdit" data-id="${p.id}">تعديل</button>` : ''}`}];
+  return head(mer ? 'طرودي' : 'الطرود', `${total} طرد بالفلتر الحالي`,
+      `${edit ? '<button class="btn" data-act="dlScan">▦ قراءة بالباركود</button>' : ''}${edit || mer ? '<button class="btn" data-act="dlImport">⇪ استيراد</button>' : ''}${role !== 'viewer' ? '<button class="btn pri" data-act="dlNew">+ طرد جديد</button>' : ''}`) +
+  `<div class="card dlf">
+    <form class="row" id="dlq"><input id="dlqIn" class="inl srch" type="search" placeholder="رقم الطرد، الاسم، الموبايل، العنوان… (أكثر من رقم طرد مفصولين بمسافة)" value="${esc(f.q)}"><button class="btn sm" type="submit">بحث</button></form>
+    <div class="row">
+      <select class="inl" data-dchg="df">${Object.entries(DFS).map(([k, v]) => `<option value="${k}" ${k === f.df ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <select class="inl" data-dchg="preset">${Object.entries(PRESETS).map(([k, v]) => `<option value="${k}" ${k === f.preset ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      ${f.preset === 'custom' ? `<input class="inl" type="date" data-dchg="from" value="${f.from}"><input class="inl" type="date" data-dchg="to" value="${f.to}">` : ''}
+      <label class="dl-inl">تجميع حسب <select class="inl" data-dchg="group">${Object.entries(GROUPS).filter(([k]) => !(mer && ['merchant', 'driver'].includes(k))).map(([k, v]) => `<option value="${k}" ${k === st.group ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="dl-inl">ترتيب <select class="inl" data-dchg="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === st.sort ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <button class="btn sm ${st.adv ? 'pri' : ''}" data-act="dlAdv">⚙ فلترة متقدمة${ac ? ` (${ac})` : ''}</button>
+      ${Object.keys(saved).length ? `<select class="inl" data-dchg="saved"><option value="">الفلاتر المحفوظة</option>${Object.keys(saved).map(n => `<option>${esc(n)}</option>`).join('')}</select>` : ''}
+      <button class="btn sm ghost" data-act="dlClear">مسح الفلاتر</button>
+    </div>
+    <div class="chips"><button class="chip ${!f.status.length ? 'on' : ''}" data-act="dlSt" data-id="">الكل ${allCount}</button>${SK.map(k => `<button class="chip dl-c st-${k} ${f.status.includes(k) ? 'on' : ''}" data-act="dlSt" data-id="${k}">${sl(k)} <b>${N(counts[k])}</b></button>`).join('')}</div>
+    ${st.adv ? `<div class="dladv">
+      ${staff ? multiDD('التاجر', 'merchant', D().merchants.map(m => [m.id, m.name]), f.merchant) : ''}
+      ${staff ? multiDD('المندوب', 'driver', [['none', '— بدون مندوب —'], ...D().drivers.map(d => [d.id, d.name])], f.driver) : ''}
+      ${multiDD('المدينة', 'city', cityList().map(c => [c, c]), f.city)}
+      ${multiDD('المنطقة', 'zone', D().zones.filter(z => !f.city.length || f.city.includes(z.city)).map(z => [z.id, z.city + ' - ' + z.area]), f.zone)}
+      <label class="fld"><span>التحصيل من</span><input type="number" data-fs="cod_min" value="${esc(f.cod_min)}"></label>
+      <label class="fld"><span>التحصيل إلى</span><input type="number" data-fs="cod_max" value="${esc(f.cod_max)}"></label>
+      ${sel1('نوع الخدمة', 'service', SERV, f.service)}${sel1('مصدر الطرد', 'source', SRC, f.source)}
+      ${staff ? sel1('التعيين', 'assigned', {yes: 'معيّن لمندوب', no: 'بدون مندوب'}, f.assigned) : ''}
+      ${sel1('تسوية المندوب', 'driver_settled', {yes: 'مسوّى', no: 'غير مسوّى'}, f.driver_settled)}
+      ${sel1('الدفع للتاجر', 'merchant_paid', {yes: 'مدفوع', no: 'غير مدفوع'}, f.merchant_paid)}
+      ${sel1('الرواجع', 'returned', {yes: 'رجعت للتاجر', no: 'لسا بالمستودع'}, f.returned)}
+      ${staff ? sel1('التصدير لشركة', 'exported', {yes: 'انصدّر', no: 'ما انصدّر'}, f.exported) : ''}
+      ${staff && D().partners.length ? sel1('شركة شريكة', 'partner', {none: 'بدون', ...Object.fromEntries(D().partners.map(p => [p.id, p.name]))}, f.partner) : ''}
+      ${staff ? sel1('العالق', 'stuck', {1: 'الطرود العالقة بس'}, f.stuck) : ''}
+      <div class="row dladv-act"><button class="btn pri" data-act="dlApply">تطبيق الفلتر</button><button class="btn" data-act="dlSaveF">💾 حفظ الفلتر</button>${Object.keys(saved).length ? '<button class="btn ghost" data-act="dlDelF">حذف فلتر محفوظ</button>' : ''}</div>
+    </div>` : ''}
+  </div>
+  <div class="dl-sums"><span>التحصيل <b>${jd(res.sums?.cod)}</b></span><span>أجور التوصيل <b>${jd(res.sums?.fee)}</b></span>${staff ? `<span>عمولات المناديب <b>${jd(res.sums?.comm)}</b></span>` : ''}<span>${mer ? 'صافيك' : 'صافي التجار'} <b>${jd(res.sums?.due)}</b></span></div>
+  <div class="dl-bulk" id="dlBulk" ${LS.sel.size || LS.allSel ? '' : 'hidden'}>
+    <b id="dlSelN">${LS.allSel ? `كل النتائج (${total})` : LS.sel.size + ' محدد'}</b>
+    ${!LS.allSel && total > rows.length ? `<button class="btn sm" data-act="dlSelAll">حدد كل النتائج (${total})</button>` : ''}
+    ${edit ? `<select class="inl" data-dchg="bulkSt"><option value="">تغيير الحالة…</option>${SK.map(k => `<option value="${k}">${sl(k)}</option>`).join('')}</select>
+      <select class="inl" data-dchg="bulkDrv"><option value="">تعيين مندوب…</option><option value="none">إلغاء التعيين</option>${D().drivers.filter(d => d.active).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>` : ''}
+    <button class="btn sm" data-act="dlPrintSel">🖨 طباعة البوالص</button>
+    <button class="btn sm" data-act="dlExport">⇩ تصدير Excel</button>
+    ${isAdmin() && D().partners.some(p => p.active) ? '<button class="btn sm" data-act="dlPartnerSend">↗ إرسال لشركة (API)</button>' : ''}
+    <button class="btn sm ghost" data-act="dlSelNone">إلغاء التحديد</button>
+  </div>` +
+  (groups ? groupTable(groups, st.group, staff, mer) : table(cols, rows, 'ما في طرود بهالفلتر') +
+  `<div class="row dl-pager"><button class="btn sm" data-act="dlPage" data-id="${st.page - 1}" ${st.page ? '' : 'disabled'}>‹ السابق</button><span>صفحة ${st.page + 1} من ${pages}</span>
+    <button class="btn sm" data-act="dlPage" data-id="${st.page + 1}" ${st.page < pages - 1 ? '' : 'disabled'}>التالي ›</button>
+    <select class="inl" data-dchg="size">${[25, 50, 100, 200, 500].map(n => `<option ${n === st.size ? 'selected' : ''}>${n}</option>`).join('')}</select></div>`);
+};
+function groupLabel(by, k) {
+  if (k == null || k === '') return '<small class="m">بدون</small>';
+  if (by === 'status') return sp(k);
+  if (by === 'merchant') return esc(mName(k));
+  if (by === 'driver') return k === 'none' ? 'بدون مندوب' : esc(dName(k));
+  if (by === 'zone') return esc(zName(k));
+  if (/_day$/.test(by)) return `${esc(k)} <small class="m">${esc(dayName(k))}</small>`;
+  return esc(k);
+}
+function groupTable(groups, by, staff, mer) {
+  const tot = k => groups.reduce((s, g) => s + N(g[k]), 0);
+  const rows = groups.concat([{k: '__tot', n: tot('n'), delivered: tot('delivered'), rejected: tot('rejected'), open: tot('open'), cod: tot('cod'), fee: tot('fee'), comm: tot('comm'), due: tot('due')}]);
+  return table([{h: GROUPS[by], f: g => g.k === '__tot' ? '<b>المجموع</b>' : `<button class="btn sm ghost dl-gk" data-act="dlDrill" data-id="${esc(g.k ?? '')}">${groupLabel(by, g.k)}</button>`},
+    {h: 'عدد', f: g => `<b>${g.n}</b>`}, {h: 'سلّم', f: g => g.delivered}, {h: 'رفض', f: g => g.rejected}, {h: 'مفتوح', f: g => g.open},
+    {h: 'نسبة التسليم', f: g => g.delivered + g.rejected ? Math.round(g.delivered / (g.delivered + g.rejected) * 100) + '%' : '—'},
+    {h: 'التحصيل', f: g => jd(g.cod)}, {h: 'التوصيل', f: g => jd(g.fee)}, ...(staff ? [{h: 'العمولات', f: g => jd(g.comm)}] : []),
+    {h: mer ? 'صافيك' : 'صافي التجار', f: g => `<b>${jd(g.due)}</b>`}], rows, 'ما في بيانات', g => g.k === '__tot' ? 'dl-tot' : '') +
+    '<p class="note">اضغط على أي سطر لتشوف طروده.</p>';
+}
+
+/* ---------- أحداث القائمة ---------- */
+const rer = () => K.render();
+document.addEventListener('submit', e => { if (e.target.id === 'dlq') { e.preventDefault(); dl().f.q = $('#dlqIn').value; dl().page = 0; rer(); } });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.classList.contains('dlms-q')) { const v = t.value.trim(); t.parentElement.querySelectorAll('label').forEach(l => l.hidden = !l.textContent.includes(v)); }
+  if (t.id === 'dlZq') { const s = $('#dlZsel'); const cur = s.value; s.innerHTML = '<option value="">اختر المنطقة…</option>' + zoneOptions(cur, t.value); const first = s.querySelector('option[value]:not([value=""])'); if (first && t.value.trim()) s.value = first.value; s.dispatchEvent(new Event('change', {bubbles: true})); }
+});
+document.addEventListener('change', async e => {
+  const t = e.target, k = t.dataset.dchg;
+  if (t.dataset.dsel) { const id = N(t.dataset.dsel); t.checked ? LS.sel.add(id) : LS.sel.delete(id); LS.allSel = false; updBulk(); return; }
+  if (!k) return;
+  const st = dl(), f = st.f;
+  try {
+    if (k === 'dashM') { dashF.merchant = t.value; return rer(); }
+    if (k === 'dashP') { dashF.preset = t.value; return rer(); }
+    if (k === 'selPage') { $$('[data-dsel]').forEach(c => { c.checked = t.checked; const id = N(c.dataset.dsel); t.checked ? LS.sel.add(id) : LS.sel.delete(id); }); LS.allSel = false; return updBulk(); }
+    if (k === 'df') { f.df = t.value; st.page = 0; return rer(); }
+    if (k === 'preset') { f.preset = t.value; st.page = 0; return rer(); }
+    if (k === 'from' || k === 'to') { f[k] = t.value; st.page = 0; return rer(); }
+    if (k === 'group') { st.group = t.value; return rer(); }
+    if (k === 'sort') { st.sort = t.value; st.page = 0; return rer(); }
+    if (k === 'size') { st.size = N(t.value); st.page = 0; return rer(); }
+    if (k === 'saved') { const v = (lsGet('dlv-saved-filters') || {})[t.value]; if (v) { st.f = {...emptyF(), ...v}; st.page = 0; rer(); } return; }
+    if (k === 'bulkSt') { const v = t.value; t.value = ''; if (v) await changeStatus(await selIds(), v); return; }
+    if (k === 'bulkDrv') { const v = t.value; t.value = ''; if (!v) return; const ids = await selIds(); const n = await db.rpc('dlv_bulk', {ids, patch: {driver_id: v === 'none' ? '' : v, note: v === 'none' ? 'إلغاء تعيين المندوب' : 'تعيين المندوب ' + dName(v)}}); toast(`انعيّن ${n} طرد`); return rer(); }
+    if (k === 'zprice') { await db.upd('dlv_zones', {id: N(t.dataset.id)}, {default_price: N(t.value)}); const z = zObj(t.dataset.id); if (z) z.default_price = N(t.value); toast('انحفظ السعر'); return; }
+    if (k === 'zact') { await db.upd('dlv_zones', {id: N(t.dataset.id)}, {active: t.checked}); const z = zObj(t.dataset.id); if (z) z.active = t.checked; return; }
+    if (k === 'stParty') { SF.party = t.value; SF.picked = null; return rer(); }
+    if (k === 'stInc') { SF.inc = t.checked; SF.picked = null; return rer(); }
+    if (k === 'stPick') { const id = N(t.value); t.checked ? SF.picked.add(id) : SF.picked.delete(id); return rer(); }
+    if (k === 'stAll') { (SF.list || []).forEach(p => t.checked ? SF.picked.add(p.id) : SF.picked.delete(p.id)); return rer(); }
+  } catch (x) { toast(K.arabicErr(x), true); }
+});
+function updBulk() {
+  const b = $('#dlBulk'); if (!b) return; b.hidden = !(LS.sel.size || LS.allSel);
+  const n = $('#dlSelN'); if (n) n.textContent = LS.allSel ? `كل النتائج (${LS.lastTotal})` : LS.sel.size + ' محدد';
+}
+async function selIds() {
+  if (!LS.allSel) { if (!LS.sel.size) throw new Error('حدد طرد واحد على الأقل'); return [...LS.sel]; }
+  const ids = [], sf = serverF(dl().f);
+  for (let off = 0; off < 20000; off += 1000) { const r = await db.rpc('dlv_search', {f: sf, lim: 1000, off, sort: 'number_asc'}); ids.push(...r.rows.map(p => p.id)); if (r.rows.length < 1000) break; }
+  return ids;
+}
+
+/* ---------- تغيير الحالة (مع سبب) ---------- */
+async function changeStatus(ids, status) {
+  if (!ids.length) return;
+  const run = async (patch) => { const n = await db.rpc('dlv_bulk', {ids, patch: {status, ...patch}}); toast(`انحدّث ${n} طرد إلى «${sl(status)}»`); LS.sel.clear(); LS.allSel = false; rer(); };
+  if (REASONS[status]) {
+    return openForm(sl(status) + ` (${ids.length} طرد)`, [{k: 'reason', l: 'السبب', t: 'select', opts: REASONS[status], wide: 1}, {k: 'note', l: 'ملاحظة إضافية', wide: 1},
+      ...(status === 'postponed' ? [{k: 'date', l: 'مؤجل لتاريخ', t: 'date', def: addDays(today(), 1)}] : [])], null,
+      async v => run({note: [v.reason, v.note].filter(Boolean).join(' — '), ...(status === 'postponed' ? {postponed_to: v.date || ''} : {})}), 'تأكيد');
+  }
+  return run({note: sl(status)});
+}
+
+/* ================= إضافة / تعديل طرد ================= */
+function parcelForm(p) {
+  const role = R(), staff = role === 'staff', isNew = !p;
+  p = p || {service_type: 'normal', qty: 1};
+  const mid = staff ? (p.merchant_id || '') : ST.dlvAcc?.merchant_id;
+  $('#mtitle').textContent = isNew ? 'إضافة طرد جديد' : 'تعديل الطرد ' + p.number;
+  $('#mform').innerHTML = `
+   ${isNew ? `<details class="dl-paste"><summary>⚡ لصق سريع من رسالة واتساب</summary><textarea id="dlPaste" rows="3" placeholder="الصق رسالة الطلب: الاسم، الرقم، المنطقة، المبلغ…"></textarea><button class="btn sm" type="button" data-act="dlParse">عبّي الحقول</button></details>` : ''}
+   <div class="fgrid">
+    ${staff ? `<label class="fld" for="pf_m"><span>التاجر *</span><select id="pf_m" required><option value="">اختر التاجر…</option>${D().merchants.filter(m => m.active || m.id === p.merchant_id).map(m => `<option value="${m.id}" ${String(m.id) === String(mid) ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>` : `<div class="fld"><span>المرسل</span><b>${esc(mName(mid))}</b></div>`}
+    <label class="fld" for="pf_ref"><span>رقم الطلب عند التاجر</span><input id="pf_ref" value="${esc(p.ref_no)}"></label>
+    <label class="fld" for="pf_name"><span>اسم المستلم *</span><input id="pf_name" required value="${esc(p.receiver_name)}"></label>
+    <label class="fld" for="pf_ph"><span>رقم الموبايل *</span><input id="pf_ph" required dir="ltr" inputmode="tel" value="${esc(p.receiver_phone)}"></label>
+    <label class="fld" for="pf_ph2"><span>موبايل ثاني</span><input id="pf_ph2" dir="ltr" inputmode="tel" value="${esc(p.receiver_phone2)}"></label>
+    <div class="fld" id="dlPhWarn" hidden></div>
+    <label class="fld wide" for="dlZsel"><span>المنطقة * (مناطق عمان، وباقي المحافظات بالاسم)</span>
+      <div class="dl-zpick"><input id="dlZq" class="inl" placeholder="🔎 ابحث عن المنطقة أو المدينة…"><select id="dlZsel" required size="1"><option value="">اختر المنطقة…</option>${zoneOptions(p.zone_id)}</select></div></label>
+    <label class="fld wide" for="pf_addr"><span id="pf_addrL">عنوان المستلم بالتفصيل</span><input id="pf_addr" value="${esc(p.address)}" placeholder="المنطقة، الشارع، أقرب معلم…"></label>
+    <label class="fld wide" for="pf_loc"><span>رابط الموقع (اختياري)</span><input id="pf_loc" dir="ltr" value="${esc(p.location_url)}"></label>
+    <label class="fld" for="pf_cod"><span>التحصيل شامل التوصيل *</span><input id="pf_cod" type="number" step="any" min="0" inputmode="decimal" required value="${esc(p.cod_amount ?? '')}"></label>
+    ${staff ? `<label class="fld" for="pf_fee"><span>أجرة التوصيل (فاضي = تلقائي)</span><input id="pf_fee" type="number" step="any" min="0" value="${isNew ? '' : esc(p.delivery_fee ?? '')}"></label>` : ''}
+    <label class="fld" for="pf_srv"><span>نوع الخدمة</span><select id="pf_srv">${Object.entries(SERV).map(([k, v]) => `<option value="${k}" ${k === p.service_type ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <label class="fld" for="pf_items"><span>المحتوى</span><input id="pf_items" value="${esc(p.items)}" placeholder="ملابس، عطر…"></label>
+    <label class="fld" for="pf_qty"><span>العدد</span><input id="pf_qty" type="number" min="1" value="${esc(p.qty || 1)}"></label>
+    ${staff ? `<label class="fld" for="pf_drv"><span>المندوب</span><select id="pf_drv"><option value="">— بدون —</option>${D().drivers.filter(d => d.active || d.id === p.driver_id).map(d => `<option value="${d.id}" ${d.id === p.driver_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>` : ''}
+    <label class="fld wide" for="pf_note"><span>ملاحظات</span><textarea id="pf_note" rows="2">${isNew ? '' : esc(p.last_note)}</textarea></label>
+   </div>
+   <p class="note" id="dlFee"></p>
+   <p class="lerr" id="ferr"></p>
+   <div class="fact"><button class="btn pri" type="submit" id="fsave">${isNew ? 'إنشاء الطرد' : 'حفظ التعديل'}</button>
+    ${isNew ? '<label class="ck"><input type="checkbox" id="pf_print"><span>اطبع البوليصة بعد الحفظ</span></label><label class="ck"><input type="checkbox" id="pf_again"><span>حفظ وإضافة طرد ثاني</span></label>' : ''}
+    <button class="btn" type="button" data-act="closeM">إلغاء</button></div>`;
+  const feePrev = () => {
+    if (!$('#pf_cod') || !$('#dlZsel')) return;
+    const m = staff ? $('#pf_m').value : mid, z = $('#dlZsel').value, cod = N($('#pf_cod').value);
+    const manual = staff && $('#pf_fee').value !== '' ? N($('#pf_fee').value) : null;
+    const fee = manual ?? (z ? calcFee(m, z) : null);
+    const gz = isGov(zObj(z)); $('#pf_addr').required = gz; $('#pf_addrL').textContent = gz ? `عنوان المستلم بالتفصيل * (داخل ${zObj(z).city})` : 'عنوان المستلم بالتفصيل';
+    $('#dlFee').innerHTML = fee == null ? 'اختار المنطقة لتشوف أجرة التوصيل' : `أجرة التوصيل <b>${jd(fee)}</b> · صافي التاجر عند التسليم <b>${jd(cod - fee)}</b>`;
+  };
+  $('#mform').oninput = feePrev; $('#mform').onchange = feePrev; feePrev();
+  $('#pf_ph').addEventListener('blur', phoneCheck);
+  $('#mform').onsubmit = async e => {
+    e.preventDefault(); const btn = $('#fsave'), err = m => { $('#ferr').textContent = m; btn.disabled = false; }; btn.disabled = true;
+    const ph = cleanPhone($('#pf_ph').value), ph2 = cleanPhone($('#pf_ph2').value);
+    if (!PHONE_RE.test(ph)) return err('رقم الموبايل لازم يكون أردني مثل 0791234567');
+    if (!$('#dlZsel').value) return err('اختار المنطقة');
+    if (isGov(zObj($('#dlZsel').value)) && !$('#pf_addr').value.trim()) return err('اكتب عنوان المستلم بالتفصيل (المنطقة والشارع) لأنه خارج عمان');
+    const row = {ref_no: $('#pf_ref').value.trim() || null, receiver_name: $('#pf_name').value.trim(), receiver_phone: ph.replace(/^\+?962/, '0'), receiver_phone2: ph2 || null,
+      zone_id: N($('#dlZsel').value), address: $('#pf_addr').value.trim() || null, location_url: $('#pf_loc').value.trim() || null, cod_amount: N($('#pf_cod').value),
+      service_type: $('#pf_srv').value, items: $('#pf_items').value.trim() || null, qty: Math.max(1, N($('#pf_qty').value)), last_note: $('#pf_note').value.trim() || null};
+    if (staff) { row.merchant_id = N($('#pf_m').value); if (!row.merchant_id) return err('اختار التاجر'); row.driver_id = $('#pf_drv').value ? N($('#pf_drv').value) : null;
+      const fv = $('#pf_fee').value; row.delivery_fee = fv === '' ? (isNew ? null : calcFee(row.merchant_id, row.zone_id)) : N(fv); }
+    else row.merchant_id = mid;
+    try {
+      if (isNew) {
+        row.source = staff ? 'admin' : 'merchant';
+        const [r] = await db.ins('dlv_parcels', row);
+        toast('انضاف الطرد رقم ' + r.number);
+        const again = $('#pf_again').checked, pr = $('#pf_print').checked;
+        closeM(true);
+        if (pr) await printParcels([r.id]);
+        if (again) return parcelForm(null);
+      } else { await db.upd('dlv_parcels', {id: p.id}, row); toast('انحفظ التعديل'); closeM(true); }
+      rer();
+    } catch (x) { err(K.arabicErr(x)); }
+  };
+  $('#modal').hidden = false; setTimeout(() => $(isNew ? (staff && !mid ? '#pf_m' : '#pf_name') : '#pf_name')?.focus(), 30);
+}
+function calcFee(mid, zid) {
+  const mp = ST.dlv.prices?.[mid]?.[zid]; if (mp != null) return N(mp);
+  const m = byId(D().merchants, mid); if (m && m.default_fee != null) return N(m.default_fee);
+  const z = zObj(zid); return N(z?.default_price ?? D().set.default_fee ?? 0);
+}
+async function loadPrices() {
+  const rows = await db.q('dlv_merchant_prices').catch(() => []);
+  ST.dlv.prices = {}; rows.forEach(r => { (ST.dlv.prices[r.merchant_id] = ST.dlv.prices[r.merchant_id] || {})[r.zone_id] = r.price; });
+}
+async function phoneCheck() {
+  const box = $('#dlPhWarn'); if (!box) return; const ph = cleanPhone($('#pf_ph').value);
+  if (!PHONE_RE.test(ph)) { box.hidden = true; return; }
+  try {
+    const s = await db.rpc('dlv_phone_stats', {ph}); if (!N(s.n)) { box.hidden = true; return; }
+    const closed = N(s.delivered) + N(s.rejected), bad = closed && N(s.rejected) / closed >= .4;
+    box.hidden = false; box.className = 'fld dl-ph ' + (bad ? 'bad' : '');
+    box.innerHTML = `<span>سجل هالزبون</span><b>${N(s.n)} طرد · استلم ${N(s.delivered)} · رفض ${N(s.rejected)}${bad ? ' ⚠ بيرفض كثير' : ''}</b>`;
+    if (!$('#pf_name').value && s.name) $('#pf_name').value = s.name;
+  } catch (e) { box.hidden = true; }
+}
+function quickParse(txt) {
+  const t = String(txt || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)); if (!t.trim()) return;
+  const set = (id, v) => { const el = $(id); if (el && v != null && v !== '') el.value = v; };
+  const phones = t.replace(/[\s-]/g, '').match(/(?:\+?962|0)7[789]\d{7}/g) || [];
+  if (phones[0]) set('#pf_ph', phones[0].replace(/^\+?962/, '0')); if (phones[1]) set('#pf_ph2', phones[1].replace(/^\+?962/, '0'));
+  const amt = t.match(/(?:المبلغ|السعر|التحصيل|الحساب|المجموع|مبلغ)\s*[:\-=]?\s*(\d+(?:\.\d+)?)/) || t.match(/(\d+(?:\.\d+)?)\s*(?:دينار|jd|jod|د\.أ|د\.ا)/i);
+  if (amt) set('#pf_cod', amt[1]);
+  const nm = t.match(/(?:الاسم|اسم)\s*[:\-]?\s*([^\n\d,،]+)/); if (nm) set('#pf_name', nm[1].trim());
+  const url = t.match(/https?:\/\/\S*(?:maps|goo\.gl)\S*/); if (url) set('#pf_loc', url[0]);
+  const z = D().zones.filter(z => z.active).sort((a, b) => b.area.length - a.area.length).find(z => t.includes(z.area)) || D().zones.find(z => z.active && t.includes(z.city));
+  if (z) { $('#dlZsel').value = z.id; }
+  const ad = t.match(/(?:العنوان|عنوان)\s*[:\-]?\s*([^\n]+)/); if (ad) set('#pf_addr', ad[1].trim());
+  $('#mform').dispatchEvent(new Event('input')); phoneCheck(); toast('تعبّت الحقول، راجعها قبل الحفظ');
+}
+
+/* ================= تفاصيل الطرد ================= */
+async function parcelInfo(id) {
+  const [[p], ev] = await Promise.all([db.q('dlv_parcels', {eq: {id}}), db.q('dlv_events', {eq: {parcel_id: id}, order: ['id', false]})]);
+  if (!p) return toast('الطرد مش موجود', true);
+  const role = R(), edit = role === 'staff', staff = isStaff();
+  const kv = (l, v) => `<div class="kv"><span>${l}</span><b>${v}</b></div>`;
+  openInfo('طرد رقم ' + p.number, `<div class="row">${sp(p.status)} ${p.service_type !== 'normal' ? pill(SERV[p.service_type], 'brand') : ''} <small class="m">مصدر: ${SRC[p.source] || esc(p.source)}</small></div>
+    <div class="dl-det">
+      ${kv('التاجر', esc(mName(p.merchant_id)))}${kv('المستلم', esc(p.receiver_name))}
+      ${kv('الموبايل', `<a dir="ltr" href="tel:${esc(p.receiver_phone)}">${esc(p.receiver_phone)}</a>${p.receiver_phone2 ? ' / ' + esc(p.receiver_phone2) : ''}`)}
+      ${kv('المنطقة', esc(zName(p.zone_id)))}${kv('العنوان', esc(p.address || '—') + (p.location_url ? ` <a href="${esc(p.location_url)}" target="_blank" rel="noopener">📍 الموقع</a>` : ''))}
+      ${kv('التحصيل', jd(p.cod_amount))}${kv('أجرة التوصيل', jd(p.delivery_fee))}${kv('المحصّل', p.collected_amount != null ? jd(p.collected_amount) : '—')}${kv('صافي التاجر', jd(due(p)))}
+      ${staff ? kv('المندوب', esc(dName(p.driver_id))) + kv('عمولة المندوب', jd(p.driver_commission)) : ''}
+      ${kv('المحتوى', esc(p.items || '—') + ' × ' + (p.qty || 1))}${kv('رقم طلب التاجر', esc(p.ref_no || '—'))}
+      ${p.postponed_to ? kv('مؤجل لـ', p.postponed_to) : ''}${kv('كشف المندوب / التاجر', (p.driver_settlement_id ? '#' + p.driver_settlement_id : '—') + ' / ' + (p.merchant_payment_id ? '#' + p.merchant_payment_id : '—'))}
+    </div>
+    ${edit ? `<div class="row dl-qs">${SK.filter(s => s !== p.status).map(s => `<button class="btn sm" type="button" data-act="dlStatus" data-id="${p.id}" data-st="${s}">${sl(s)}</button>`).join('')}</div>` : ''}
+    <div class="row"><button class="btn sm" type="button" data-act="dlPrint" data-id="${p.id}">🖨 البوليصة</button>
+      ${edit || (role === 'merchant' && p.status === 'review') ? `<button class="btn sm" type="button" data-act="dlEdit" data-id="${p.id}">تعديل</button>` : ''}
+      ${(role === 'merchant' && p.status === 'review') || isAdmin() ? `<button class="btn sm dng" type="button" data-act="dlDel" data-id="${p.id}">حذف</button>` : ''}
+      <a class="btn sm" href="${waLink(p.receiver_phone)}" target="_blank" rel="noopener">واتساب المستلم</a>
+      <button class="btn sm" type="button" data-act="dlCopy" data-id="${p.id}">انسخ التفاصيل</button></div>
+    <h3 style="margin:12px 0 6px">سجل الحالات</h3>
+    <div class="feed">${ev.map(e => `<div class="al"><span class="ic">•</span><div><div>${sp(e.status)} ${esc(e.note || '')}</div><time>${fmtDT(e.created_at)} · ${esc(e.actor || '')}</time></div></div>`).join('') || '<p class="note">ما في سجل</p>'}</div>`);
+  ST.dlvLast = p;
+}
+
+/* ================= الطباعة: بوالص 5×8 وغيرها + الكشوفات ================= */
+const SIZES = {'50x80': '5×8 سم (طولي)', '80x50': '8×5 سم (عرضي)', '100x150': '10×15 سم', '100x100': '10×10 سم', 'A4': 'A4 — 4 بالصفحة'};
+function printArea(cls) {
+  let a = $('#dlPrint'); if (!a) { a = document.createElement('div'); a.id = 'dlPrint'; document.body.appendChild(a); }
+  let bar = $('#dlPrintBar'); if (!bar) { bar = document.createElement('div'); bar.id = 'dlPrintBar'; document.body.appendChild(bar); }
+  a.className = cls; return [a, bar];
+}
+function pageCss(css) { let s = $('#dlPageCss'); if (!s) { s = document.createElement('style'); s.id = 'dlPageCss'; document.head.appendChild(s); } s.textContent = css; }
+function showPrint(a, bar, title, size) {
+  bar.innerHTML = `<b>${esc(title)}</b>${size ? `<select class="inl" id="dlSize">${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${k === size ? 'selected' : ''}>${v}</option>`).join('')}</select>` : ''}<button class="btn pri" type="button" id="dlDoPrint">🖨 طباعة</button><button class="btn" type="button" id="dlClosePrint">إغلاق</button>`;
+  a.classList.add('show'); bar.classList.add('show'); document.body.classList.add('dl-printing');
+  $('#dlDoPrint').onclick = () => window.print();
+  $('#dlClosePrint').onclick = () => { a.classList.remove('show'); bar.classList.remove('show'); a.innerHTML = ''; document.body.classList.remove('dl-printing'); };
+  if ($('#dlSize')) $('#dlSize').onchange = e => { lsSet('dlv-label-size', e.target.value); renderLabels(LS.printing, e.target.value); };
+}
+async function printParcels(ids) {
+  if (!ids.length) return;
+  await loadScript('vendor/JsBarcode.all.min.js');
+  const list = await parcelsByIds(ids);
+  LS.printing = list;
+  renderLabels(list, lsGet('dlv-label-size') || D().set.label_size || '50x80');
+  const toMark = list.filter(p => p.status === 'review').map(p => p.id);
+  if (toMark.length && R() === 'staff') { await db.rpc('dlv_bulk', {ids: toMark, patch: {status: 'printed', note: 'طباعة البوليصة'}}); }
+}
+function renderLabels(list, size) {
+  const set = D().set, a4 = size === 'A4';
+  const [w, h] = a4 ? [96, 138] : size.split('x').map(Number);
+  const small = !a4 && w * h <= 4000;
+  pageCss(`@page{size:${a4 ? 'A4' : w + 'mm ' + h + 'mm'};margin:${a4 ? '6mm' : '0'}} #dlPrint .lb{width:${w}mm;height:${h}mm}`);
+  const [a, bar] = printArea('labels ' + (a4 ? 'a4 ' : '') + (small ? 'small ' : '') + (w > h ? 'land' : ''));
+  a.innerHTML = list.map(p => {
+    const m = byId(D().merchants, p.merchant_id) || {};
+    return `<div class="lb">
+      <div class="lb-h"><b>${esc(set.company_name || '')}</b>${p.service_type !== 'normal' ? `<i>${SERV[p.service_type]}</i>` : `<small>${esc(set.company_phone || '')}</small>`}</div>
+      <svg class="lb-bc" data-v="${p.number}"></svg>
+      <div class="lb-to"><b>${esc(p.receiver_name)}</b><div class="lb-ph" dir="ltr">${esc(p.receiver_phone)}${p.receiver_phone2 && !small ? ' / ' + esc(p.receiver_phone2) : ''}</div>
+        <div class="lb-z">${esc(zName(p.zone_id))}</div>${p.address ? `<div class="lb-ad">${esc(p.address)}</div>` : ''}</div>
+      <div class="lb-f"><div class="lb-cod"><small>المطلوب</small><b>${fmt(p.cod_amount)} د.أ</b></div><div class="lb-no"><small>رقم الطرد</small><b>${p.number}</b></div></div>
+      <div class="lb-m"><span>من: ${esc(m.name || '')}</span><span>${esc(p.items || '')}${p.qty > 1 ? ' ×' + p.qty : ''}</span>${p.ref_no ? `<span>طلب ${esc(p.ref_no)}</span>` : ''}</div>
+    </div>`;
+  }).join('');
+  a.querySelectorAll('.lb-bc').forEach(s => { try { window.JsBarcode(s, s.dataset.v, {format: 'CODE128', height: small ? 34 : 46, width: small ? 1.6 : 2, fontSize: small ? 12 : 15, margin: 0}); } catch (e) {} });
+  showPrint(a, bar, `معاينة ${list.length} بوليصة`, size);
+  setTimeout(() => { try { window.print(); } catch (e) {} }, 450);
+}
+async function printStatement(st) {
+  const list = await parcelsByIds(st.parcel_ids || []);
+  const set = D().set;
+  pageCss('@page{size:A4;margin:10mm}');
+  const kind = {driver: 'كشف تحصيل مندوب', merchant: 'كشف دفع تاجر', returns: 'كشف رواجع'}[st.kind];
+  const party = st.kind === 'driver' ? dName(st.party_id) : mName(st.party_id);
+  const cols = st.kind === 'driver' ? [['رقم الطرد', p => p.number], ['التاجر', p => mName(p.merchant_id)], ['المستلم', p => p.receiver_name], ['المنطقة', p => zName(p.zone_id)], ['الحالة', p => sl(p.status)], ['المحصّل', p => p.status === 'delivered' ? fmt(p.collected_amount ?? p.cod_amount) : '0'], ['العمولة', p => fmt(p.driver_commission)]]
+    : st.kind === 'merchant' ? [['رقم الطرد', p => p.number], ['المستلم', p => p.receiver_name], ['المنطقة', p => zName(p.zone_id)], ['الحالة', p => sl(p.status)], ['التحصيل', p => p.status === 'delivered' ? fmt(p.collected_amount ?? p.cod_amount) : '0'], ['الرسوم', p => fmt(p.status === 'delivered' ? p.delivery_fee : p.return_fee)], ['الصافي', p => fmt(due(p))]]
+    : [['رقم الطرد', p => p.number], ['المستلم', p => p.receiver_name], ['الموبايل', p => p.receiver_phone], ['المنطقة', p => zName(p.zone_id)], ['الحالة', p => sl(p.status)], ['المبلغ', p => fmt(p.cod_amount)], ['السبب', p => p.last_note || '']];
+  const sums = st.kind === 'driver' ? [['إجمالي المحصّل', st.total_cod], ['عمولة المندوب', st.total_commission], ['المطلوب تسليمه للشركة', st.net]]
+    : st.kind === 'merchant' ? [['إجمالي التحصيل', st.total_cod], ['أجور التوصيل والرواجع', st.total_fees], ['الصافي المستحق للتاجر', st.net]] : [['قيمة الرواجع', st.total_cod]];
+  const [a, bar] = printArea('stmt');
+  a.innerHTML = `<div class="ps"><div class="ps-h"><div><h2>${esc(set.company_name || '')}</h2><small>${esc(set.company_phone || '')}</small></div>
+    <div><h3>${kind} #${st.id}</h3><div>${st.kind === 'driver' ? 'المندوب' : 'التاجر'}: <b>${esc(party)}</b></div><div>${fmtDT(st.created_at)} · ${list.length} طرد</div></div></div>
+    <table><thead><tr><th>#</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map((p, i) => `<tr><td>${i + 1}</td>${cols.map(c => `<td>${esc(c[1](p))}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <div class="ps-s">${sums.map(([l, v]) => `<div><span>${l}</span><b>${jd(v)}</b></div>`).join('')}</div>${st.note ? `<p>ملاحظة: ${esc(st.note)}</p>` : ''}
+    <div class="ps-sig"><span>توقيع المستلم ..................</span><span>توقيع الشركة ..................</span></div></div>`;
+  showPrint(a, bar, `${kind} #${st.id}`);
+}
+
+/* ================= تصدير Excel لشركات ثانية ================= */
+const FIELDS = {number: 'رقم الطرد', ref_no: 'رقم طلب التاجر', merchant_name: 'اسم التاجر', merchant_phone: 'هاتف التاجر', receiver_name: 'اسم المستلم',
+  receiver_phone: 'موبايل المستلم', receiver_phone2: 'موبايل ثاني', city: 'المدينة', area: 'المنطقة', city_area: 'المدينة - المنطقة', address: 'العنوان',
+  cod_amount: 'التحصيل شامل التوصيل', goods_value: 'قيمة البضاعة (بدون توصيل)', delivery_fee: 'أجرة التوصيل', items: 'المحتوى', qty: 'العدد', weight: 'الوزن',
+  last_note: 'ملاحظات', service: 'نوع الخدمة', status: 'الحالة', created_date: 'تاريخ الإنشاء', location_url: 'رابط الموقع'};
+const DEFAULT_TPL = {name: 'تصدير كامل (نظامنا)', columns: Object.entries(FIELDS).map(([f, h]) => ({h, f})), area_map: {}, sheet_name: 'Parcels'};
+function fieldVal(p, f, tpl) {
+  const z = zObj(p.zone_id) || {}, m = byId(D().merchants, p.merchant_id) || {};
+  const map = tpl.area_map || {}, ca = `${z.city || ''} - ${z.area || ''}`;
+  switch (f) {
+    case 'merchant_name': return m.name || ''; case 'merchant_phone': return m.phone || '';
+    case 'city': return map[z.city] || z.city || ''; case 'area': return map[ca] || map[z.area] || z.area || ''; case 'city_area': return map[ca] || ca;
+    case 'goods_value': return N(p.cod_amount) - N(p.delivery_fee); case 'service': return SERV[p.service_type] || '';
+    case 'status': return sl(p.status); case 'created_date': return String(p.created_at || '').slice(0, 10);
+    case 'cod_amount': case 'delivery_fee': case 'qty': case 'weight': case 'number': return p[f] == null ? '' : N(p[f]);
+    default: return p[f] ?? '';
+  }
+}
+async function exportParcels(ids, tpl, mark) {
+  await loadScript('vendor/xlsx.full.min.js');
+  const list = await parcelsByIds(ids);
+  const cols = tpl.columns || [];
+  const aoa = [cols.map(c => c.h), ...list.map(p => cols.map(c => c.f ? fieldVal(p, c.f, tpl) : (c.v ?? '')))];
+  const ws = window.XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = cols.map(c => ({wch: Math.max(10, String(c.h).length + 4)}));
+  const wb = window.XLSX.utils.book_new(); wb.Workbook = {Views: [{RTL: true}]}; window.XLSX.utils.book_append_sheet(wb, ws, (tpl.sheet_name || 'Sheet1').slice(0, 31));
+  window.XLSX.writeFile(wb, `${(tpl.name || 'parcels').replace(/[\\/:*?"<>|]/g, '')}-${today()}.xlsx`);
+  if (mark && R() === 'staff') await db.rpc('dlv_bulk', {ids, patch: {exported: '1', note: 'انصدّر Excel: ' + tpl.name}});
+  toast(`انصدّر ${list.length} طرد`);
+}
+V.dlvexport = async () => {
+  ST.dlv.tpls = await db.q('dlv_export_tpls', {order: ['id', true]});
+  return head('تصدير لشركات ثانية', 'اعمل قالب لكل شركة بنفس أعمدة ملف الرفع عندهم. بعدها حدد الطرود من قائمة الطرود واضغط «تصدير Excel» واختار القالب، وارفع الملف على حسابك عندهم.',
+      '<button class="btn pri" data-act="dlTpl">+ قالب شركة</button>') +
+    table([{h: 'القالب', f: t => `<b>${esc(t.name)}</b>`}, {h: 'الأعمدة', f: t => (t.columns || []).map(c => esc(c.h)).join('، '), c: 'wrap'},
+      {h: 'أسماء مناطق خاصة', f: t => Object.keys(t.area_map || {}).length}, {h: '', f: t => `<button class="btn sm" data-act="dlTpl" data-id="${t.id}">تعديل</button> <button class="btn sm ghost" data-act="dlTplDel" data-id="${t.id}">حذف</button>`}],
+      ST.dlv.tpls, 'ما في قوالب لسا. القالب الكامل تبع نظامنا موجود دايماً بالتصدير.') +
+    `<div class="note">كيف تعمل قالب: نزّل من حساب الشركة التانية «ملف رفع الشحنات» الفاضي، وشوف أسماء الأعمدة عندهم بالترتيب. أضف عمود لكل واحد واختار شو ينحط فيه من عنا، أو قيمة ثابتة (مثل اسم الخدمة عندهم). وإذا أسماء المناطق عندهم مختلفة، اكتبها بخانة «أسماء المناطق عندهم».</div>`;
+};
+function tplForm(t) {
+  t = t || {name: '', columns: [{h: 'اسم المستلم', f: 'receiver_name'}, {h: 'رقم الهاتف', f: 'receiver_phone'}, {h: 'المدينة', f: 'city'}, {h: 'المنطقة', f: 'area'}, {h: 'العنوان', f: 'address'}, {h: 'المبلغ', f: 'cod_amount'}, {h: 'ملاحظات', f: 'last_note'}], area_map: {}, sheet_name: 'Sheet1'};
+  const rowH = c => `<div class="dl-tc"><input class="inl" data-tc="h" placeholder="اسم العمود عندهم" value="${esc(c.h)}"><select class="inl" data-tc="f"><option value="">قيمة ثابتة ←</option>${Object.entries(FIELDS).map(([k, v]) => `<option value="${k}" ${k === c.f ? 'selected' : ''}>${v}</option>`).join('')}</select><input class="inl" data-tc="v" placeholder="القيمة الثابتة" value="${esc(c.v ?? '')}"><button class="btn sm ghost" type="button" data-act="dlTcDel">✕</button></div>`;
+  $('#mtitle').textContent = t.id ? 'تعديل قالب ' + t.name : 'قالب تصدير جديد';
+  $('#mform').innerHTML = `<div class="fgrid"><label class="fld" for="tp_n"><span>اسم الشركة / القالب *</span><input id="tp_n" required value="${esc(t.name)}"></label>
+    <label class="fld" for="tp_s"><span>اسم الشيت</span><input id="tp_s" dir="ltr" value="${esc(t.sheet_name || 'Sheet1')}"></label></div>
+    <h3 style="margin:12px 0 6px">الأعمدة بالترتيب</h3><div id="dlTcs">${(t.columns || []).map(rowH).join('')}</div>
+    <button class="btn sm" type="button" data-act="dlTcAdd">+ عمود</button>
+    <label class="fld wide" for="tp_map" style="margin-top:12px"><span>أسماء المناطق عندهم (اختياري): كل سطر «اسمنا = اسمهم»</span><textarea id="tp_map" rows="4" placeholder="عمان - خلدا = Khalda&#10;الزرقاء = Zarqa">${esc(Object.entries(t.area_map || {}).map(([a, b]) => a + ' = ' + b).join('\n'))}</textarea></label>
+    <p class="lerr" id="ferr"></p><div class="fact"><button class="btn pri" type="submit" id="fsave">حفظ</button><button class="btn" type="button" data-act="closeM">إلغاء</button></div>`;
+  A.dlTcAdd = () => $('#dlTcs').insertAdjacentHTML('beforeend', rowH({h: '', f: ''}));
+  A.dlTcDel = (_, b) => b.closest('.dl-tc').remove();
+  $('#mform').oninput = null;
+  $('#mform').onsubmit = async e => {
+    e.preventDefault();
+    const columns = $$('.dl-tc').map(r => { const h = r.querySelector('[data-tc=h]').value.trim(), f = r.querySelector('[data-tc=f]').value, v = r.querySelector('[data-tc=v]').value; return f ? {h, f} : {h, v}; }).filter(c => c.h);
+    if (!columns.length) { $('#ferr').textContent = 'أضف عمود واحد على الأقل'; return; }
+    const area_map = {}; $('#tp_map').value.split('\n').forEach(l => { const [a, b] = l.split('='); if (a?.trim() && b?.trim()) area_map[a.trim()] = b.trim(); });
+    const row = {name: $('#tp_n').value.trim(), sheet_name: $('#tp_s').value.trim() || 'Sheet1', columns, area_map};
+    try { if (t.id) await db.upd('dlv_export_tpls', {id: t.id}, row); else await db.ins('dlv_export_tpls', row); closeM(true); toast('انحفظ القالب'); rer(); }
+    catch (x) { $('#ferr').textContent = K.arabicErr(x); }
+  };
+  $('#modal').hidden = false;
+}
+
+/* ================= الكشوفات ================= */
+const SF = {tab: 'driver', party: '', inc: false, picked: null, list: null};
+const KINDS = {driver: 'تحصيل المناديب', merchant: 'الدفع للتجار', returns: 'كشوفات الرواجع'};
+V.dlvstmt = V.dlvmstmt = V.dlvdstmt = async () => {
+  const role = R(), edit = role === 'staff';
+  if (!isStaff()) {
+    const list = await db.q('dlv_statements', {order: ['id', false], limit: 200});
+    return head('كشوفاتي', role === 'driver' ? 'كل كشف تحصيل انعملك: الطرود، المحصّل، وعمولتك' : 'كل كشف دفع ورواجع انعملك') + stTable(list);
+  }
+  const parties = SF.tab === 'driver' ? D().drivers : D().merchants;
+  let pend = '';
+  if (SF.party) {
+    const list = SF.list = await db.rpc('dlv_pending', {kind: SF.tab, party: N(SF.party), include_unsettled: SF.inc});
+    if (!SF.picked) SF.picked = new Set(list.map(p => p.id));
+    const ch = list.filter(p => SF.picked.has(p.id)), del = ch.filter(p => p.status === 'delivered');
+    const cod = del.reduce((s, p) => s + N(p.collected_amount ?? p.cod_amount), 0), comm = ch.reduce((s, p) => s + N(p.driver_commission), 0);
+    const fees = del.reduce((s, p) => s + N(p.delivery_fee), 0) + ch.filter(p => p.status === 'rejected').reduce((s, p) => s + N(p.return_fee), 0);
+    pend = `<p class="note">${SF.tab === 'driver' ? 'الطرود المسلّمة والمرفوضة اللي لسا ما انعملها كشف مع المندوب.' : SF.tab === 'merchant' ? 'المسلّم (بعد تسويته مع المندوب) والمرفوض اللي رجع للتاجر، ولسا ما انصرف.' : 'المرفوض والملغي اللي بالمستودع ولازم يرجع للتاجر.'}</p>` +
+      table([{h: `<input type="checkbox" data-dchg="stAll" ${ch.length === list.length && list.length ? 'checked' : ''} aria-label="الكل">`, f: p => `<input type="checkbox" data-dchg="stPick" value="${p.id}" ${SF.picked.has(p.id) ? 'checked' : ''}>`},
+        {h: 'رقم الطرد', f: p => p.number}, {h: SF.tab === 'driver' ? 'التاجر' : 'المستلم', f: p => esc(SF.tab === 'driver' ? mName(p.merchant_id) : p.receiver_name)}, {h: 'المنطقة', f: p => esc(zName(p.zone_id))},
+        {h: 'الحالة', f: p => sp(p.status)}, {h: 'المبلغ', f: p => jd(p.status === 'delivered' ? (p.collected_amount ?? p.cod_amount) : SF.tab === 'returns' ? p.cod_amount : 0)},
+        {h: SF.tab === 'driver' ? 'العمولة' : SF.tab === 'merchant' ? 'الرسوم' : 'السبب', f: p => SF.tab === 'driver' ? jd(p.driver_commission) : SF.tab === 'merchant' ? jd(p.status === 'delivered' ? p.delivery_fee : p.return_fee) : esc(p.last_note || '')},
+        ...(SF.tab === 'merchant' ? [{h: 'الصافي', f: p => `<b>${jd(due(p))}</b>`}] : [])], list, 'ما في طرود معلّقة ✓') +
+      `<div class="dl-stbox">${SF.tab === 'driver' ? `<span>المحصّل <b>${jd(cod)}</b></span><span>العمولة <b>${jd(comm)}</b></span><span class="big">المطلوب من المندوب <b>${jd(cod - comm)}</b></span>`
+        : SF.tab === 'merchant' ? `<span>التحصيل <b>${jd(cod)}</b></span><span>الرسوم <b>${jd(fees)}</b></span><span class="big">المستحق للتاجر <b>${jd(ch.reduce((s, p) => s + due(p), 0))}</b></span>`
+        : `<span class="big">عدد الرواجع <b>${ch.length}</b></span>`}
+        <input class="inl" id="dlStNote" placeholder="ملاحظة على الكشف (اختياري)">${edit ? `<button class="btn pri" data-act="dlMkSt" ${ch.length ? '' : 'disabled'}>إنشاء الكشف (${ch.length})</button>` : ''}</div>`;
+  }
+  const hist = await db.q('dlv_statements', {eq: {kind: SF.tab}, order: ['id', false], limit: 100});
+  return head('الكشوفات المالية', 'آخر اليوم: كشف تحصيل لكل مندوب، وبعدها كشف دفع للتاجر، وكشف رواجع للمرفوض') +
+    `<div class="chips">${Object.entries(KINDS).map(([k, v]) => `<button class="chip ${SF.tab === k ? 'on' : ''}" data-act="dlStTab" data-id="${k}">${v}</button>`).join('')}</div>
+    <div class="card"><div class="row"><label class="dl-inl">${SF.tab === 'driver' ? 'المندوب' : 'التاجر'} <select class="inl" data-dchg="stParty"><option value="">اختر…</option>${parties.map(x => `<option value="${x.id}" ${String(x.id) === SF.party ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      ${SF.tab === 'merchant' ? `<label class="ck"><input type="checkbox" data-dchg="stInc" ${SF.inc ? 'checked' : ''}><span>تضمين طرود لسا ما تسوّت مع المندوب</span></label>` : ''}</div>${pend}</div>
+    <div class="card"><h2>الكشوفات السابقة</h2>${stTable(hist)}</div>`;
+};
+function stTable(list) {
+  return table([{h: '#', f: s => s.id}, {h: 'النوع', f: s => KINDS[s.kind]}, {h: 'الجهة', f: s => esc(s.kind === 'driver' ? dName(s.party_id) : mName(s.party_id))},
+    {h: 'طرود', f: s => (s.parcel_ids || []).length}, {h: 'التحصيل', f: s => jd(s.total_cod)}, {h: 'رسوم / عمولة', f: s => jd(s.kind === 'driver' ? s.total_commission : s.total_fees)},
+    {h: 'الصافي', f: s => `<b>${jd(s.net)}</b>`}, {h: 'التاريخ', f: s => fmtDT(s.created_at)},
+    {h: '', f: s => `<button class="btn sm" data-act="dlStPrint" data-id="${s.id}">🖨 طباعة</button>${isAdmin() ? ` <button class="btn sm ghost" data-act="dlDelSt" data-id="${s.id}">حذف</button>` : ''}`}], list, 'ما في كشوفات لسا');
+}
+
+/* ================= شاشة المندوب (موبايل) ================= */
+let drvTab = 'todo';
+V.dlvdrv = async () => {
+  const all = await db.q('dlv_parcels', {in: {status: ['printed', 'out', 'postponed', 'delivered', 'rejected']}, order: ['number', false], limit: 1000});
+  const todo = all.filter(p => ['printed', 'out', 'postponed'].includes(p.status));
+  const t = today(), done = all.filter(p => ['delivered', 'rejected'].includes(p.status) && p.updated_at && new Date(p.updated_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Amman'}) === t);
+  const uns = all.filter(p => ['delivered', 'rejected'].includes(p.status) && !p.driver_settlement_id);
+  const cash = uns.filter(p => p.status === 'delivered').reduce((s, p) => s + N(p.collected_amount ?? p.cod_amount), 0), comm = uns.reduce((s, p) => s + N(p.driver_commission), 0);
+  const list = (drvTab === 'todo' ? todo : drvTab === 'done' ? done : uns).slice().sort((a, b) => (a.status === 'postponed') - (b.status === 'postponed') || zName(a.zone_id).localeCompare(zName(b.zone_id), 'ar'));
+  return `<div class="dl-drv-sum"><div><span>معك كاش</span><b>${jd(cash)}</b></div><div><span>عمولتك</span><b>${jd(comm)}</b></div><div><span>للتسليم</span><b>${todo.length}</b></div></div>
+    <div class="chips"><button class="chip ${drvTab === 'todo' ? 'on' : ''}" data-act="dlDrvTab" data-id="todo">مهامي (${todo.length})</button><button class="chip ${drvTab === 'done' ? 'on' : ''}" data-act="dlDrvTab" data-id="done">اليوم (${done.length})</button><button class="chip ${drvTab === 'cash' ? 'on' : ''}" data-act="dlDrvTab" data-id="cash">غير مسوّى (${uns.length})</button></div>
+    <div class="dl-drv">${list.map(p => `<div class="dl-dc st-${p.status}">
+      <div class="row" style="justify-content:space-between"><b>#${p.number}</b>${sp(p.status)}</div>
+      <div class="dl-dn">${esc(p.receiver_name)}</div><div class="dl-dz">📍 ${esc(zName(p.zone_id))}</div>${p.address ? `<div class="m">${esc(p.address)}</div>` : ''}
+      ${p.last_note && p.status === 'postponed' ? `<div class="dl-dnote">${esc(p.last_note)}${p.postponed_to ? ' — ' + p.postponed_to : ''}</div>` : ''}
+      <div class="row" style="justify-content:space-between"><small class="m">${esc(mName(p.merchant_id))} · ${esc(p.items || '')}</small><b class="dl-dcod">${jd(p.cod_amount)}</b></div>
+      <div class="dl-da"><a class="btn" href="tel:${esc(p.receiver_phone)}">📞 اتصال</a><a class="btn" href="${waLink(p.receiver_phone)}" target="_blank" rel="noopener">💬 واتساب</a>
+        <a class="btn" href="${p.location_url ? esc(p.location_url) : 'https://www.google.com/maps/search/' + encodeURIComponent(zName(p.zone_id) + ' ' + (p.address || ''))}" target="_blank" rel="noopener">🗺 الخريطة</a></div>
+      ${drvTab === 'todo' ? `<div class="dl-da big">${p.status === 'printed' ? `<button class="btn pri" data-act="dlDrvAct" data-id="${p.id}" data-st="out">🚚 استلمته، بلّش التوصيل</button>`
+        : `<button class="btn pri" data-act="dlDrvAct" data-id="${p.id}" data-st="delivered">✅ تم التسليم</button><button class="btn" data-act="dlDrvAct" data-id="${p.id}" data-st="postponed">⏸ تأجيل</button><button class="btn dng" data-act="dlDrvAct" data-id="${p.id}" data-st="rejected">↩ رفض</button>`}</div>` : ''}
+    </div>`).join('') || '<div class="empty card">ما في طرود هون 👌</div>'}</div>`;
+};
+
+/* ================= التجار ================= */
+V.dlvmerch = async () => {
+  const [ms, prices, accs] = await Promise.all([db.q('dlv_merchants', {order: ['name', true]}), db.q('dlv_merchant_prices'), db.q('dlv_accounts', {eq: {kind: 'merchant'}}).catch(() => [])]);
+  D().merchants = ms;
+  return head('التجار والأسعار', 'لكل تاجر سعر توصيل افتراضي، وسعر خاص لأي منطقة، ورسوم راجع. وفيك تعمله دخول خاص يشوف فيه طروده بس.', '<button class="btn pri" data-act="dlMerch">+ تاجر جديد</button>') +
+    table([{h: 'التاجر', f: m => `<b>${esc(m.name)}</b><br><small class="m">${esc(m.owner_name || '')} <span dir="ltr">${esc(m.phone || '')}</span></small>`},
+      {h: 'سعر التوصيل', f: m => m.default_fee != null ? jd(m.default_fee) : '<small class="m">حسب المنطقة</small>'}, {h: 'رسوم الراجع', f: m => jd(m.return_fee)},
+      {h: 'أسعار خاصة', f: m => prices.filter(p => p.merchant_id === m.id).length + ' منطقة'}, {h: 'دخول', f: m => accs.some(a => a.merchant_id === m.id) ? pill('عنده دخول', 'good') : '<small class="m">—</small>'},
+      {h: 'الحالة', f: m => pill(m.active ? 'فعّال' : 'موقوف', m.active ? 'good' : 'bad')},
+      {h: '', f: m => `<button class="btn sm" data-act="dlPrices" data-id="${m.id}">💲 الأسعار</button> <button class="btn sm" data-act="dlMerch" data-id="${m.id}">تعديل</button> <button class="btn sm" data-act="dlApi" data-id="${m.id}">API</button> <button class="btn sm" data-act="dlLogin" data-id="m${m.id}">👤 دخول</button>`}], ms, 'أضف أول تاجر');
+};
+V.dlvdrivers = async () => {
+  const [ds, accs] = await Promise.all([db.q('dlv_drivers', {order: ['name', true]}), db.q('dlv_accounts', {eq: {kind: 'driver'}}).catch(() => [])]);
+  D().drivers = ds;
+  return head('المناديب والعمولات', 'العمولة بتنحسب تلقائياً لما الطرد يصير «تم التوصيل» أو «رفض الاستلام». المندوب ما بيقدر يغيّر أي سعر أو مبلغ.', '<button class="btn pri" data-act="dlDrv">+ مندوب جديد</button>') +
+    table([{h: 'المندوب', f: d => `<b>${esc(d.name)}</b><br><small class="m" dir="ltr">${esc(d.phone || '')}</small>`}, {h: 'المركبة', f: d => esc(d.vehicle || '—')},
+      {h: 'العمولة', f: d => d.commission_type === 'percent' ? N(d.commission_value) + '% من أجرة التوصيل' : jd(d.commission_value) + ' لكل طرد'}, {h: 'عمولة الراجع', f: d => jd(d.rejected_commission)},
+      {h: 'دخول', f: d => accs.some(a => a.driver_id === d.id) ? pill('عنده دخول', 'good') : '<small class="m">—</small>'}, {h: 'الحالة', f: d => pill(d.active ? 'فعّال' : 'موقوف', d.active ? 'good' : 'bad')},
+      {h: '', f: d => `<button class="btn sm" data-act="dlDrv" data-id="${d.id}">تعديل</button> <button class="btn sm" data-act="dlLogin" data-id="d${d.id}">👤 دخول</button>`}], ds, 'أضف أول مندوب');
+};
+V.dlvzones = async () => {
+  const zs = D().zones = await db.q('dlv_zones', {order: ['city', true], order2: ['area', true]});
+  return head('المناطق', `${zs.length} منطقة بكل الأردن. السعر هون هو السعر العام، وبتقدر تعمل سعر خاص لكل تاجر من «التجار والأسعار».`,
+      '<button class="btn" data-act="dlZones">+ مناطق دفعة وحدة</button><button class="btn pri" data-act="dlZone">+ منطقة</button>') +
+    cityList().map(c => `<details class="card dl-city"><summary><b>${esc(c)}</b> <small class="m">${zs.filter(z => z.city === c).length} منطقة</small></summary>
+      ${table([{h: 'المنطقة', f: z => esc(z.area)}, {h: 'السعر العام', f: z => `<input class="inl" type="number" step="any" style="width:90px" data-dchg="zprice" data-id="${z.id}" value="${N(z.default_price)}">`},
+        {h: 'فعّالة', f: z => `<input type="checkbox" data-dchg="zact" data-id="${z.id}" ${z.active ? 'checked' : ''}>`}], zs.filter(z => z.city === c))}</details>`).join('');
+};
+V.dlvpartners = async () => {
+  const ps = D().partners = await db.q('dlv_partners', {order: ['id', true]});
+  const base = (window.SABER_CONFIG?.url || '') + '/functions/v1/partner-webhook';
+  return head('ربط API بشركات توصيل', 'لما يكون عندك طرود لمنطقة ما بتغطيها: حددها من قائمة الطرود واضغط «إرسال لشركة (API)». الشركة بترجع تحدّث الحالة على رابط الـ Webhook.', '<button class="btn pri" data-act="dlPartner">+ شركة</button>') +
+    table([{h: 'الشركة', f: p => `<b>${esc(p.name)}</b>`}, {h: 'رابط الإرسال', f: p => `<small dir="ltr">${esc(p.push_url || '—')}</small>`, c: 'wrap'},
+      {h: 'رابط تحديث الحالات (أعطيه إلهم)', f: p => `<small dir="ltr" class="brk">${esc(`${base}?partner=${p.id}&secret=${p.webhook_secret}`)}</small>`, c: 'wrap'},
+      {h: 'الحالة', f: p => pill(p.active ? 'فعّالة' : 'موقوفة', p.active ? 'good' : '')}, {h: '', f: p => `<button class="btn sm" data-act="dlPartner" data-id="${p.id}">تعديل</button>`}], ps, 'ما في شركات مربوطة') +
+    '<p class="note">إذا الشركة ما عندها API، استخدم «تصدير Excel» بقالبها وارفع الملف على حسابك عندهم.</p>';
+};
+V.dlvset = async () => {
+  const s = D().set = (await db.q('dlv_settings', {eq: {id: 1}}))[0] || {};
+  return head('إعدادات التوصيل', 'اسم الشركة على البوالص، مقاس البوليصة، والأسعار الافتراضية') + `<div class="card"><div class="fgrid">
+    <label class="fld" for="ds_n"><span>اسم شركة التوصيل</span><input id="ds_n" value="${esc(s.company_name)}"></label>
+    <label class="fld" for="ds_p"><span>هاتف الشركة</span><input id="ds_p" dir="ltr" value="${esc(s.company_phone)}"></label>
+    <label class="fld wide" for="ds_l"><span>رابط اللوجو</span><input id="ds_l" dir="ltr" value="${esc(s.logo_url)}"></label>
+    <label class="fld" for="ds_sz"><span>مقاس البوليصة الافتراضي</span><select id="ds_sz">${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${k === s.label_size ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <label class="fld" for="ds_f"><span>أجرة التوصيل الافتراضية</span><input id="ds_f" type="number" step="any" value="${N(s.default_fee)}"></label>
+    <label class="fld" for="ds_r"><span>رسوم الراجع الافتراضية</span><input id="ds_r" type="number" step="any" value="${N(s.default_return_fee)}"></label>
+    <label class="fld" for="ds_h"><span>الطرد عالق بعد (ساعة)</span><input id="ds_h" type="number" value="${N(s.stuck_hours || 48)}"></label>
+    ${SK.map(k => `<label class="fld" for="ds_st_${k}"><span>اسم حالة «${STS[k][0]}»</span><input id="ds_st_${k}" value="${esc(s.status_labels?.[k] || '')}" placeholder="${STS[k][0]}"></label>`).join('')}
+  </div><div class="fact"><button class="btn pri" data-act="dlSaveSet">حفظ الإعدادات</button></div></div>`;
+};
+
+/* ================= الأزرار ================= */
+const goList = (patch) => {
+  const f = {...emptyF(), preset: dashF.preset, ...(dashF.merchant ? {merchant: [dashF.merchant]} : {}), ...patch};
+  dl().f = f; dl().page = 0; dl().group = ''; LS.sel.clear(); LS.allSel = false; K.ui.view = R() === 'merchant' ? 'dlvmparcels' : 'dlvparcels'; rer();
+};
+Object.assign(A, {
+  dlGoF: id => goList(JSON.parse(id)),
+  dlNew: async () => { if (!ST.dlv.prices) await loadPrices(); parcelForm(null); },
+  dlEdit: async id => { closeM(); if (!ST.dlv.prices) await loadPrices(); const [p] = await db.q('dlv_parcels', {eq: {id}}); parcelForm(p); },
+  dlInfo: id => parcelInfo(id),
+  dlParse: () => quickParse($('#dlPaste')?.value),
+  dlCopy: () => { const p = ST.dlvLast; if (p) copyText([`طرد #${p.number}`, `${p.receiver_name} - ${p.receiver_phone}`, zName(p.zone_id) + (p.address ? '، ' + p.address : ''), `المطلوب: ${fmt(p.cod_amount)} د.أ`, p.items || ''].filter(Boolean).join('\n')); },
+  dlDel: async (id, b) => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟ اضغط مرة ثانية'; return; } await db.del('dlv_parcels', {id}); closeM(); toast('انحذف الطرد'); rer(); },
+  dlStatus: async (id, b) => { closeM(); await changeStatus([N(id)], b.dataset.st); },
+  dlPrint: id => printParcels([N(id)]),
+  dlPrintSel: async () => printParcels(await selIds()),
+  dlSt: k => { const f = dl().f; f.status = !k ? [] : f.status.includes(k) ? f.status.filter(x => x !== k) : [...f.status, k]; dl().page = 0; rer(); },
+  dlAdv: () => { dl().adv = !dl().adv; rer(); },
+  dlApply: () => { readAdv(); dl().page = 0; rer(); },
+  dlClear: () => { dl().f = emptyF(); dl().page = 0; dl().group = ''; LS.sel.clear(); LS.allSel = false; rer(); },
+  dlSaveF: () => { readAdv(); openForm('حفظ الفلتر', [{k: 'n', l: 'اسم الفلتر (مثلاً: مرفوض هالشهر)', req: 1, wide: 1}], null, v => { const all = lsGet('dlv-saved-filters') || {}; all[v.n] = dl().f; lsSet('dlv-saved-filters', all); toast('انحفظ الفلتر'); rer(); }); },
+  dlDelF: () => { const all = lsGet('dlv-saved-filters') || {}; openForm('حذف فلتر محفوظ', [{k: 'n', l: 'الفلتر', t: 'select', opts: Object.keys(all), wide: 1}], null, v => { delete all[v.n]; lsSet('dlv-saved-filters', all); rer(); }, 'حذف'); },
+  dlPage: p => { dl().page = Math.max(0, N(p)); rer(); window.scrollTo?.(0, 0); },
+  dlSelAll: () => { LS.allSel = true; rer(); },
+  dlSelNone: () => { LS.sel.clear(); LS.allSel = false; rer(); },
+  dlDrill: k => {
+    const st = dl(), f = st.f, by = st.group;
+    if (/^(created|delivered)_(day|month)$/.test(by)) { f.df = by.startsWith('created') ? 'created_at' : 'delivered_at'; f.preset = 'custom';
+      if (by.endsWith('day')) { f.from = f.to = k; } else { f.from = k + '-01'; f.to = monthEnd(k); } }
+    else if (by === 'status') f.status = [k]; else if (by === 'city') f.city = [k]; else if (['merchant', 'driver', 'zone'].includes(by)) f[by] = [k || 'none'];
+    st.group = ''; st.page = 0; rer();
+  },
+  dlExport: async () => {
+    const ids = await selIds(); const tpls = [DEFAULT_TPL, ...(D().tpls || [])];
+    openForm(`تصدير ${ids.length} طرد لملف Excel`, [{k: 't', l: 'القالب (شكل الملف)', t: 'select', opts: tpls.map((t, i) => [i, t.name]), wide: 1},
+      ...(R() === 'staff' ? [{k: 'mark', l: 'علّم الطرود إنها انصدّرت', t: 'select', opts: [['1', 'نعم'], ['', 'لا']]}] : [])], null,
+      async v => { await exportParcels(ids, tpls[N(v.t)], !!v.mark); LS.sel.clear(); LS.allSel = false; rer(); }, 'تصدير');
+  },
+  dlTpl: id => tplForm(id ? D().tpls.find(t => String(t.id) === String(id)) : null),
+  dlTplDel: async (id, b) => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟'; return; } await db.del('dlv_export_tpls', {id}); toast('انحذف القالب'); rer(); },
+  dlScan: () => scanStation(),
+  dlImport: () => importForm(),
+  dlStTab: k => { SF.tab = k; SF.party = ''; SF.picked = null; rer(); },
+  dlMkSt: async () => {
+    const ids = [...(SF.picked || [])]; if (!ids.length) return;
+    const st = await db.rpc('dlv_make_statement', {p_kind: SF.tab, p_party: N(SF.party), p_ids: ids, p_note: $('#dlStNote')?.value || null});
+    toast('انعمل الكشف #' + st.id); SF.picked = null; await rer(); printStatement(st);
+  },
+  dlStPrint: async id => { const [st] = await db.q('dlv_statements', {eq: {id}}); if (st) printStatement(st); },
+  dlDelSt: async (id, b) => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟ الطرود بترجع معلّقة'; return; } await db.rpc('dlv_delete_statement', {p_id: N(id)}); toast('انحذف الكشف'); rer(); },
+  dlDrvTab: k => { drvTab = k; rer(); },
+  dlDrvAct: async (id, b) => {
+    const s = b.dataset.st, [p] = await db.q('dlv_parcels', {eq: {id}});
+    if (s === 'out') { await db.rpc('dlv_bulk', {ids: [N(id)], patch: {status: 'out', note: 'استلم المندوب الطرد'}}); toast('بالتوفيق 🚚'); return rer(); }
+    if (s === 'delivered') return openForm(`تسليم #${p.number}`, [{k: 'i', l: 'تأكيد', t: 'info', html: `استلمت من الزبون <b>${jd(p.cod_amount)}</b> كاملين؟ إذا في أي فرق بالمبلغ لا تسلّم، واتصل بالإدارة.`}, {k: 'note', l: 'ملاحظة (اختياري)', wide: 1}], null,
+      async v => { await db.rpc('dlv_bulk', {ids: [N(id)], patch: {status: 'delivered', note: v.note || 'تم التسليم'}}); toast('تم ✓'); rer(); }, 'تم التسليم');
+    return openForm(`${sl(s)} — #${p.number}`, [{k: 'reason', l: 'السبب', t: 'select', opts: REASONS[s], wide: 1}, {k: 'note', l: 'ملاحظة', wide: 1}, ...(s === 'postponed' ? [{k: 'date', l: 'لأي يوم؟', t: 'date', def: addDays(today(), 1)}] : [])], null,
+      async v => { await db.rpc('dlv_bulk', {ids: [N(id)], patch: {status: s, note: [v.reason, v.note].filter(Boolean).join(' — '), ...(s === 'postponed' ? {postponed_to: v.date || ''} : {})}}); toast('انحفظ'); rer(); }, 'تأكيد');
+  },
+  dlMerch: id => {
+    const m = id ? byId(D().merchants, id) : null;
+    openForm(m ? 'تعديل ' + m.name : 'تاجر جديد', [{k: 'name', l: 'اسم المتجر', req: 1}, {k: 'owner_name', l: 'اسم المسؤول'}, {k: 'phone', l: 'الموبايل'}, {k: 'address', l: 'العنوان', wide: 1},
+      {k: 'default_fee', l: 'سعر التوصيل الافتراضي (فاضي = حسب المنطقة)', t: 'number'}, {k: 'return_fee', l: 'رسوم الراجع', t: 'number', def: N(D().set.default_return_fee)},
+      {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّال'], ['false', 'موقوف']]}, {k: 'notes', l: 'ملاحظات', t: 'textarea'}],
+      m ? {...m, active: String(m.active)} : {active: 'true'}, async v => {
+        const row = {name: v.name, owner_name: v.owner_name || null, phone: v.phone || null, address: v.address || null, default_fee: v.default_fee, return_fee: N(v.return_fee), active: v.active === 'true', notes: v.notes || null};
+        if (m) await db.upd('dlv_merchants', {id: m.id}, row); else await db.ins('dlv_merchants', row);
+        await loadRefs(); toast('انحفظ'); rer();
+      });
+  },
+  dlApi: async id => {
+    const [m] = await db.q('dlv_merchants', {eq: {id}}); const url = (window.SABER_CONFIG?.url || '') + '/functions/v1/api-parcels';
+    openInfo('ربط متجر ' + m.name + ' (API)', `<p class="note">التاجر (أو موقعه أو شوبيفاي) بيبعت الطلبات تلقائياً وبتدخل «قيد المراجعة».</p>
+      <div class="kv"><span>الرابط</span><b dir="ltr" class="brk">${esc(url)}</b></div><div class="kv"><span>المفتاح (x-api-key)</span><b dir="ltr" class="brk">${esc(m.api_key || '')}</b></div>
+      <pre class="pre" dir="ltr">POST ${esc(url)}\nx-api-key: ${esc(m.api_key || '')}\n\n{"receiver_name":"أحمد","receiver_phone":"0791234567","city":"عمان","area":"خلدا","address":"...","cod_amount":25,"items":"ملابس","ref_no":"ORDER-55"}</pre>
+      <div class="row"><button class="btn sm" type="button" data-act="dlCopyTxt" data-id="${esc(m.api_key || '')}">انسخ المفتاح</button></div>`);
+  },
+  dlCopyTxt: t => copyText(t),
+  dlPrices: async id => {
+    const m = byId(D().merchants, id); const rows = await db.q('dlv_merchant_prices', {eq: {merchant_id: m.id}});
+    const mp = Object.fromEntries(rows.map(r => [r.zone_id, r.price]));
+    $('#mtitle').textContent = 'أسعار التوصيل — ' + m.name;
+    $('#mform').innerHTML = `<p class="note">فاضي = بيستخدم ${m.default_fee != null ? 'سعر التاجر الافتراضي (' + jd(m.default_fee) + ')' : 'السعر العام للمنطقة'}.</p>
+      <div class="row" style="margin:8px 0"><select class="inl" id="pr_c"><option value="">عبّي مدينة كاملة…</option>${cityList().map(c => `<option>${esc(c)}</option>`).join('')}</select><input class="inl" id="pr_v" type="number" step="any" placeholder="السعر" style="width:90px"><button class="btn sm" type="button" data-act="dlPrFill">تطبيق</button></div>
+      <div class="tw" style="max-height:52vh;overflow:auto"><table><thead><tr><th>المدينة</th><th>المنطقة</th><th>السعر العام</th><th>سعر ${esc(m.name)}</th></tr></thead><tbody>${D().zones.filter(z => z.active).map(z => `<tr><td>${esc(z.city)}</td><td>${esc(z.area)}</td><td><small class="m">${fmt(z.default_price)}</small></td><td><input class="inl" type="number" step="any" style="width:90px" data-pz="${z.id}" data-city="${esc(z.city)}" value="${mp[z.id] ?? ''}"></td></tr>`).join('')}</tbody></table></div>
+      <p class="lerr" id="ferr"></p><div class="fact"><button class="btn pri" type="submit" id="fsave">حفظ الأسعار</button><button class="btn" type="button" data-act="closeM">إلغاء</button></div>`;
+    $('#mform').oninput = null;
+    $('#mform').onsubmit = async e => {
+      e.preventDefault(); $('#fsave').disabled = true;
+      try {
+        const up = [], delIds = [];
+        $$('[data-pz]').forEach(i => { const z = N(i.dataset.pz), v = i.value.trim(), old = mp[z]; if (v === '' && old != null) delIds.push(z); else if (v !== '' && String(old ?? '') !== v) up.push({merchant_id: m.id, zone_id: z, price: N(v)}); });
+        for (const z of delIds) await db.del('dlv_merchant_prices', {merchant_id: m.id, zone_id: z}, true);
+        for (let i = 0; i < up.length; i += 200) { const chunk = up.slice(i, i + 200); for (const r of chunk) { if (mp[r.zone_id] != null) await db.upd('dlv_merchant_prices', {merchant_id: m.id, zone_id: r.zone_id}, {price: r.price}); else await db.ins('dlv_merchant_prices', r); } }
+        ST.dlv.prices = null; closeM(true); toast(`انحفظت الأسعار (${up.length} تعديل، ${delIds.length} حذف)`); rer();
+      } catch (x) { $('#ferr').textContent = K.arabicErr(x); $('#fsave').disabled = false; }
+    };
+    $('#modal').hidden = false;
+  },
+  dlPrFill: () => { const c = $('#pr_c').value, v = $('#pr_v').value; if (!c) return; $$('[data-pz]').forEach(i => { if (i.dataset.city === c) i.value = v; }); },
+  dlDrv: id => {
+    const d = id ? byId(D().drivers, id) : null;
+    openForm(d ? 'تعديل ' + d.name : 'مندوب جديد', [{k: 'name', l: 'الاسم', req: 1}, {k: 'phone', l: 'الموبايل'}, {k: 'vehicle', l: 'المركبة'},
+      {k: 'commission_type', l: 'نوع العمولة', t: 'select', opts: [['fixed', 'مبلغ ثابت لكل طرد مسلّم'], ['percent', 'نسبة % من أجرة التوصيل']]},
+      {k: 'commission_value', l: 'قيمة العمولة', t: 'number', def: 1}, {k: 'rejected_commission', l: 'عمولة الطرد المرفوض', t: 'number', def: 0},
+      {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّال'], ['false', 'موقوف']]}],
+      d ? {...d, active: String(d.active)} : {active: 'true', commission_type: 'fixed'}, async v => {
+        const row = {name: v.name, phone: v.phone || null, vehicle: v.vehicle || null, commission_type: v.commission_type, commission_value: N(v.commission_value), rejected_commission: N(v.rejected_commission), active: v.active === 'true'};
+        if (d) await db.upd('dlv_drivers', {id: d.id}, row); else await db.ins('dlv_drivers', row);
+        await loadRefs(); toast('انحفظ'); rer();
+      });
+  },
+  dlLogin: id => {
+    const kind = id[0] === 'm' ? 'merchant' : 'driver', ref = N(id.slice(1)), x = kind === 'merchant' ? byId(D().merchants, ref) : byId(D().drivers, ref);
+    openForm(`دخول خاص ${kind === 'merchant' ? 'للتاجر' : 'للمندوب'} ${x?.name || ''}`, [{k: 'name', l: 'الاسم', def: x?.owner_name || x?.name, req: 1}, {k: 'email', l: 'الإيميل (اسم الدخول)', t: 'email', req: 1},
+      {k: 'pw', l: 'كلمة السر (6 أحرف على الأقل)', req: 1}, {k: 'i', l: '', t: 'info', html: kind === 'merchant' ? 'التاجر بيشوف طروده وكشوفاته بس، وبيضيف طرود جديدة. ما بيقدر يشوف أي تاجر ثاني.' : 'المندوب بيشوف الطرود المعيّنة إله بس، وبيغيّر حالتها من موبايله. ما بيقدر يغيّر أي سعر.'}], null,
+      async v => {
+        if (v.pw.length < 6) return 'كلمة السر لازم 6 أحرف على الأقل';
+        const uid = await db.createUser(v.email.toLowerCase(), v.pw, v.name);
+        await db.rpc('dlv_link_account', {uid, p_kind: kind, ref, p_name: v.name});
+        copyText(`رابط الدخول: ${location.href.split(/[?#]/)[0]}\nالإيميل: ${v.email}\nكلمة السر: ${v.pw}`);
+        toast('انعمل الحساب وانسخت بيانات الدخول. ابعتها إله'); rer();
+      }, 'إنشاء الحساب');
+  },
+  dlZone: () => openForm('منطقة جديدة', [{k: 'city', l: 'المدينة', req: 1}, {k: 'area', l: 'المنطقة', req: 1}, {k: 'price', l: 'السعر العام', t: 'number', def: N(D().set.default_fee) || 3}], null,
+    async v => { await db.ins('dlv_zones', {city: v.city, area: v.area, default_price: N(v.price)}); await loadRefs(); toast('انضافت المنطقة'); rer(); }),
+  dlZones: () => openForm('إضافة مناطق دفعة وحدة', [{k: 't', l: 'كل سطر: المدينة، المنطقة، السعر', t: 'textarea', rows: 10, ph: 'عمان، شفا بدران، 2.5\nالزرقاء، حي معصوم، 3'}], null, async v => {
+    let n = 0; for (const line of String(v.t || '').split('\n')) { const [c, a, p] = line.split(/[،,\t]/).map(s => s?.trim()); if (!c || !a || D().zones.some(z => z.city === c && z.area === a)) continue; await db.ins('dlv_zones', {city: c, area: a, default_price: N(p || D().set.default_fee || 3)}); n++; }
+    await loadRefs(); toast(`انضاف ${n} منطقة`); rer(); }),
+  dlPartner: id => {
+    const p = id ? D().partners.find(x => String(x.id) === String(id)) : null;
+    const tpl = {reference: '{{number}}', customer_name: '{{receiver_name}}', customer_phone: '{{receiver_phone}}', city: '{{city}}', area: '{{area}}', address: '{{address}}', cod: '{{cod_amount}}', notes: '{{last_note}}'};
+    openForm(p ? 'تعديل ' + p.name : 'شركة توصيل شريكة', [{k: 'name', l: 'اسم الشركة', req: 1}, {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّالة'], ['false', 'موقوفة']]},
+      {k: 'push_url', l: 'رابط إنشاء الطرد عندهم (POST)', wide: 1}, {k: 'auth_header', l: 'اسم هيدر المفتاح', def: 'Authorization'}, {k: 'api_key', l: 'مفتاحهم (مثل Bearer xxx)'},
+      {k: 'body', l: 'قالب الحقول JSON (حسب توثيقهم)', t: 'textarea', rows: 7}, {k: 'map', l: 'تحويل حالاتهم لحالاتنا JSON', t: 'textarea', rows: 3,
+        hint: 'حالاتنا: ' + SK.map(k => k + ' = ' + sl(k)).join(' · ') + ' — المتغيرات: {{number}} {{receiver_name}} {{receiver_phone}} {{city}} {{area}} {{address}} {{cod_amount}} {{items}} {{last_note}} {{merchant_name}}'}],
+      {...(p || {}), active: String(p ? p.active : true), body: JSON.stringify(p?.body_template || tpl, null, 2), map: JSON.stringify(p?.status_map || {delivered: 'delivered', returned: 'rejected'}, null, 2)},
+      async v => {
+        let body, map; try { body = JSON.parse(v.body || '{}'); map = JSON.parse(v.map || '{}'); } catch (e) { return 'صيغة JSON غير صحيحة'; }
+        const row = {name: v.name, active: v.active === 'true', push_url: v.push_url || null, auth_header: v.auth_header || 'Authorization', api_key: v.api_key || null, body_template: body, status_map: map};
+        if (p) await db.upd('dlv_partners', {id: p.id}, row); else await db.ins('dlv_partners', row);
+        await loadRefs(); toast('انحفظ'); rer();
+      });
+  },
+  dlPartnerSend: async () => {
+    const ids = await selIds(), ps = D().partners.filter(p => p.active);
+    openForm(`إرسال ${ids.length} طرد لشركة`, [{k: 'p', l: 'الشركة', t: 'select', opts: ps.map(p => [p.id, p.name]), wide: 1}], null, async v => {
+      const r = await db.fn('partner-push', {partner_id: N(v.p), parcel_ids: ids});
+      toast(`انبعت ${r.ok} — فشل ${r.failed?.length || 0}`, !!r.failed?.length); rer();
+    }, 'إرسال');
+  },
+  dlSaveSet: async () => {
+    const labels = {}; SK.forEach(k => { const v = $('#ds_st_' + k).value.trim(); if (v) labels[k] = v; });
+    await db.upd('dlv_settings', {id: 1}, {company_name: $('#ds_n').value.trim() || 'صابر للتوصيل', company_phone: $('#ds_p').value.trim() || null, logo_url: $('#ds_l').value.trim() || null,
+      label_size: $('#ds_sz').value, default_fee: N($('#ds_f').value), default_return_fee: N($('#ds_r').value), stuck_hours: N($('#ds_h').value) || 48,
+      status_labels: labels});
+    await loadRefs(); toast('انحفظت الإعدادات'); rer();
+  }
+});
+// أزرار عامة لازم تشتغل للتاجر والمندوب كمان (الحماية من قاعدة البيانات)
+['dlNew', 'dlEdit', 'dlInfo', 'dlPrint', 'dlPrintSel', 'dlExport', 'dlDrvAct', 'dlDrvTab', 'dlStPrint'].forEach(a => delete ACT_SEC[a]);
+
+/* ================= محطة الباركود ================= */
+function scanStation() {
+  const got = [];
+  $('#mtitle').textContent = 'قراءة بالباركود — تغيير جماعي';
+  $('#mform').innerHTML = `<div class="fgrid"><label class="fld" for="sc_st"><span>الإجراء</span><select id="sc_st">${SK.map(k => `<option value="${k}" ${k === 'out' ? 'selected' : ''}>${sl(k)}</option>`).join('')}<option value="">تعيين مندوب بس</option></select></label>
+    <label class="fld" for="sc_d"><span>المندوب</span><select id="sc_d"><option value="">— بدون تغيير —</option>${D().drivers.filter(d => d.active).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label></div>
+    <input id="sc_in" class="dl-scan" placeholder="امسح الباركود أو اكتب رقم الطرد واضغط Enter" inputmode="numeric" autocomplete="off">
+    <div id="sc_list" class="dl-scl"></div><p class="lerr" id="ferr"></p>
+    <div class="fact"><button class="btn pri" type="submit" id="fsave">تطبيق على الكل</button><button class="btn" type="button" data-act="closeM">إغلاق</button></div>`;
+  const draw = () => { $('#sc_list').innerHTML = got.map((p, i) => `<div>${p.number} · ${esc(p.receiver_name)} · ${esc(zName(p.zone_id))} ${sp(p.status)}</div>`).reverse().join(''); $('#fsave').textContent = `تطبيق على ${got.length}`; };
+  $('#sc_in').addEventListener('keydown', async e => {
+    if (e.key !== 'Enter') return; e.preventDefault();
+    const code = e.target.value.trim().replace(/\D/g, ''); e.target.value = ''; if (!code) return;
+    if (got.some(p => String(p.number) === code)) { beep(0); return toast('ممسوح قبل: ' + code, true); }
+    const [p] = await db.q('dlv_parcels', {eq: {number: code}}).catch(() => []);
+    if (!p) { beep(0); return toast('ما لقيت طرد ' + code, true); }
+    got.push(p); beep(1); draw();
+  });
+  $('#mform').oninput = null;
+  $('#mform').onsubmit = async e => {
+    e.preventDefault(); if (!got.length) return;
+    const st = $('#sc_st').value, d = $('#sc_d').value, ids = got.map(p => p.id);
+    if (st === 'out' && !d && got.some(p => !p.driver_id)) { $('#ferr').textContent = 'في طرود بدون مندوب. اختار المندوب'; return; }
+    try {
+      const patch = {}; if (st) patch.status = st; if (d) patch.driver_id = d; patch.note = st ? sl(st) + ' (باركود)' : 'تعيين ' + dName(d);
+      const n = await db.rpc('dlv_bulk', {ids, patch}); closeM(true); toast(`انحدّث ${n} طرد`); rer();
+    } catch (x) { $('#ferr').textContent = K.arabicErr(x); }
+  };
+  $('#modal').hidden = false; setTimeout(() => $('#sc_in').focus(), 40);
+}
+function beep(ok) { try { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(c.destination); o.start(); o.stop(c.currentTime + .12); } catch (e) {} }
+
+/* ================= استيراد من Excel / CSV ================= */
+function importForm() {
+  const staff = R() === 'staff';
+  $('#mtitle').textContent = 'استيراد طرود من ملف';
+  $('#mform').innerHTML = `<p class="note">ملف Excel أو CSV، أول سطر عناوين، والأعمدة بالترتيب: <b>اسم المستلم، الموبايل، المدينة، المنطقة، العنوان، التحصيل، المحتوى، ملاحظات، رقم طلب التاجر</b>.</p>
+    ${staff ? `<label class="fld" for="im_m"><span>التاجر</span><select id="im_m">${D().merchants.filter(m => m.active).map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>` : ''}
+    <input type="file" id="im_f" accept=".xlsx,.xls,.csv"><div id="im_p"></div><p class="lerr" id="ferr"></p>
+    <div class="fact"><button class="btn pri" type="submit" id="fsave" disabled>استيراد</button><button class="btn" type="button" data-act="closeM">إلغاء</button></div>`;
+  let rows = [];
+  $('#im_f').onchange = async e => {
+    try {
+      await loadScript('vendor/xlsx.full.min.js');
+      const wb = window.XLSX.read(await e.target.files[0].arrayBuffer());
+      const data = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, raw: false}).slice(1).filter(r => r.some(c => String(c ?? '').trim()));
+      rows = data.map(r => {
+        const [name, ph, city, area, addr, cod, items, note, ref] = r.map(c => String(c ?? '').trim());
+        const z = D().zones.find(z => z.area === area && (!city || z.city === city)) || D().zones.find(z => z.area === area) || D().zones.find(z => z.city === (city || area) && isGov(z));
+        const phone = cleanPhone(ph).replace(/^\+?962/, '0');
+        const fullAddr = [isGov(z) && area && area !== city ? area : '', addr].filter(Boolean).join('، ');
+        return {receiver_name: name, receiver_phone: phone, zone_id: z?.id, address: fullAddr || null, cod_amount: N(cod), items: items || null, last_note: note || null, ref_no: ref || null, _ok: !!(name && PHONE_RE.test(phone) && z)};
+      });
+      const bad = rows.filter(r => !r._ok);
+      $('#im_p').innerHTML = `<p class="note">${rows.length} سطر — <b class="${bad.length ? 'neg' : ''}">${bad.length} فيها مشكلة (اسم أو رقم أو منطقة مش معروفة) ورح تنتجاهل</b></p>`;
+      $('#fsave').disabled = !rows.some(r => r._ok);
+    } catch (x) { $('#ferr').textContent = K.arabicErr(x); }
+  };
+  $('#mform').oninput = null;
+  $('#mform').onsubmit = async e => {
+    e.preventDefault(); $('#fsave').disabled = true;
+    const mid = staff ? N($('#im_m').value) : ST.dlvAcc?.merchant_id;
+    const ok = rows.filter(r => r._ok).map(({_ok, ...r}) => ({...r, merchant_id: mid, source: staff ? 'import' : 'merchant'}));
+    try { for (let i = 0; i < ok.length; i += 200) await db.ins('dlv_parcels', ok.slice(i, i + 200)); closeM(true); toast(`انضاف ${ok.length} طرد`); rer(); }
+    catch (x) { $('#ferr').textContent = K.arabicErr(x); $('#fsave').disabled = false; }
+  };
+  $('#modal').hidden = false;
+}
+})();
