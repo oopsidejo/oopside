@@ -340,7 +340,7 @@ function parcelForm(p) {
     <label class="fld" for="pf_insp"><span>المعاينة عند الاستلام</span><select id="pf_insp">${Object.entries(INSP).map(([k, v]) => `<option value="${k}" ${k === (p.inspection || byId(D().merchants, mid)?.default_inspection || 'view') ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <div class="fld wide"><span>ملاحظات التعامل مع الطرد</span><div class="checks">${Object.entries(FLAGS).map(([k, v]) => `<label class="ck"><input type="checkbox" name="pf_flag" value="${k}" ${(p.flags || []).includes(k) ? 'checked' : ''}><span>${v}</span></label>`).join('')}</div></div>
     ${staff ? `<label class="fld" for="pf_drv"><span>المندوب</span><select id="pf_drv"><option value="">— بدون —</option>${D().drivers.filter(d => d.active || d.id === p.driver_id).map(d => `<option value="${d.id}" ${d.id === p.driver_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>` : ''}
-    <label class="fld wide" for="pf_note"><span>ملاحظات</span><textarea id="pf_note" rows="2">${isNew ? '' : esc(p.last_note)}</textarea></label>
+    <label class="fld wide" for="pf_note"><span>ملاحظات (بتنطبع على البوليصة)</span><textarea id="pf_note" rows="2" placeholder="مثلاً: اتصل قبل بساعة، التسليم بعد الساعة 4…">${esc(p.notes || '')}</textarea></label>
    </div>
    <p class="note" id="dlFee"></p>
    <p class="lerr" id="ferr"></p>
@@ -365,7 +365,7 @@ function parcelForm(p) {
     if (isGov(zObj($('#dlZsel').value)) && !$('#pf_addr').value.trim()) return err('اكتب عنوان المستلم بالتفصيل (المنطقة والشارع) لأنه خارج عمان');
     const row = {ref_no: $('#pf_ref').value.trim() || null, receiver_name: $('#pf_name').value.trim(), receiver_phone: ph.replace(/^\+?962/, '0'), receiver_phone2: ph2 || null,
       zone_id: N($('#dlZsel').value), address: $('#pf_addr').value.trim() || null, location_url: $('#pf_loc').value.trim() || null, cod_amount: N($('#pf_cod').value),
-      service_type: $('#pf_srv').value, items: $('#pf_items').value.trim() || null, qty: Math.max(1, N($('#pf_qty').value)), last_note: $('#pf_note').value.trim() || null,
+      service_type: $('#pf_srv').value, items: $('#pf_items').value.trim() || null, qty: Math.max(1, N($('#pf_qty').value)), notes: $('#pf_note').value.trim() || null,
       inspection: $('#pf_insp').value, flags: $$('input[name=pf_flag]:checked').map(x => x.value)};
     if (staff) { row.merchant_id = N($('#pf_m').value); if (!row.merchant_id) return err('اختار التاجر'); row.driver_id = $('#pf_drv').value ? N($('#pf_drv').value) : null;
       const fv = $('#pf_fee').value; row.delivery_fee = fv === '' ? (isNew ? null : calcFee(row.merchant_id, row.zone_id)) : N(fv); }
@@ -474,7 +474,7 @@ async function parcelInfo(id) {
       ${kv('المنطقة', esc(zName(p.zone_id)))}${kv('العنوان', esc(p.address || '—') + (p.location_url ? ` <a href="${esc(p.location_url)}" target="_blank" rel="noopener">📍 الموقع</a>` : ''))}
       ${kv('التحصيل', jd(p.cod_amount))}${kv('أجرة التوصيل', jd(p.delivery_fee))}${kv('المحصّل', p.collected_amount != null ? jd(p.collected_amount) : '—')}${kv('صافي التاجر', jd(due(p)))}
       ${staff ? kv('المندوب', esc(dName(p.driver_id))) + kv('عمولة المندوب', jd(p.driver_commission)) : ''}
-      ${kv('المحتوى', esc(p.items || '—') + ' × ' + (p.qty || 1))}${kv('التعامل مع الطرد', handling(p, true))}${kv('رقم طلب التاجر', esc(p.ref_no || '—'))}
+      ${kv('المحتوى', esc(p.items || '—') + ' × ' + (p.qty || 1))}${kv('التعامل مع الطرد', handling(p, true))}${p.notes ? kv('ملاحظات الطرد', esc(p.notes)) : ''}${kv('رقم طلب التاجر', esc(p.ref_no || '—'))}
       ${p.postponed_to ? kv('مؤجل لـ', p.postponed_to) : ''}${kv('كشف المندوب / التاجر', (p.driver_settlement_id ? '#' + p.driver_settlement_id : '—') + ' / ' + (p.merchant_payment_id ? '#' + p.merchant_payment_id : '—'))}
     </div>
     ${edit ? `<div class="row dl-qs">${SK.filter(s => s !== p.status).map(s => `<button class="btn sm" type="button" data-act="dlStatus" data-id="${p.id}" data-st="${s}">${sl(s)}</button>`).join('')}</div>` : ''}
@@ -489,7 +489,7 @@ async function parcelInfo(id) {
 }
 
 /* ================= الطباعة: بوالص 5×8 وغيرها + الكشوفات ================= */
-const SIZES = {'50x80': '5×8 سم (طولي)', '80x50': '8×5 سم (عرضي)', '100x150': '10×15 سم', '100x100': '10×10 سم', 'A4': 'A4 — 4 بالصفحة'};
+const SIZES = {'50x80': '5×8 سم', '100x150': '10×15 سم', '100x100': '10×10 سم', 'A4': 'A4 — 4 بالصفحة'};
 function printArea(cls) {
   let a = $('#dlPrint'); if (!a) { a = document.createElement('div'); a.id = 'dlPrint'; document.body.appendChild(a); }
   let bar = $('#dlPrintBar'); if (!bar) { bar = document.createElement('div'); bar.id = 'dlPrintBar'; document.body.appendChild(bar); }
@@ -517,20 +517,25 @@ function renderLabels(list, size) {
   const [w, h] = a4 ? [96, 138] : size.split('x').map(Number);
   const small = !a4 && w * h <= 4000;
   pageCss(`@page{size:${a4 ? 'A4' : w + 'mm ' + h + 'mm'};margin:${a4 ? '6mm' : '0'}} #dlPrint .lb{width:${w}mm;height:${h}mm}`);
-  const [a, bar] = printArea('labels ' + (a4 ? 'a4 ' : '') + (small ? 'small ' : '') + (w > h ? 'land' : ''));
+  const [a, bar] = printArea('labels ' + (a4 ? 'a4 ' : '') + (small ? 'small' : ''));
+  const foot = set.label_footer ?? 'تعتبر هذه الإرسالية وصل استلام وتسليم للطرد، والشركة لا تتحمل أي مسؤولية عن محتوى الطرد';
   a.innerHTML = list.map(p => {
-    const m = byId(D().merchants, p.merchant_id) || {};
+    const m = byId(D().merchants, p.merchant_id) || {}, z = zObj(p.zone_id) || {};
+    const addr = [z.city, isGov(z) ? 'محافظة ' + z.city : z.area, p.address].filter(Boolean).join('، ');
+    const notes = [INSP[p.inspection] || '', p.status === 'postponed' && p.postponed_to ? 'مؤجل لـ ' + p.postponed_to.split('-').reverse().join('/') : '', (p.flags || []).map(f => FLAGS[f]).join('، '), p.notes || ''].filter(Boolean).join(' - ');
     return `<div class="lb">
-      <div class="lb-h"><b>${esc(set.company_name || '')}</b>${p.service_type !== 'normal' ? `<i>${SERV[p.service_type]}</i>` : `<small>${esc(set.company_phone || '')}</small>`}</div>
-      <svg class="lb-bc" data-v="${p.number}"></svg>
-      <div class="lb-to"><b>${esc(p.receiver_name)}</b><div class="lb-ph" dir="ltr">${esc(p.receiver_phone)}${p.receiver_phone2 && !small ? ' / ' + esc(p.receiver_phone2) : ''}</div>
-        <div class="lb-z">${esc(zName(p.zone_id))}</div>${p.address ? `<div class="lb-ad">${esc(p.address)}</div>` : ''}</div>
-      <div class="lb-f"><div class="lb-cod"><small>المطلوب</small><b>${fmt(p.cod_amount)} د.أ</b></div><div class="lb-no"><small>رقم الطرد</small><b>${p.number}</b></div></div>
-      ${p.inspection !== 'view' || (p.flags || []).length ? `<div class="lb-fl">${p.inspection === 'forbidden' ? '<b>ممنوع المعاينة</b>' : p.inspection === 'open' ? '<b>يسمح بالفتح والتجربة</b>' : ''}${(p.flags || []).map(f => `<b>${FLAGS[f] || f}</b>`).join('')}</div>` : ''}
-      <div class="lb-m"><span>من: ${esc(m.name || '')}</span><span>${esc(p.items || '')}${p.qty > 1 ? ' ×' + p.qty : ''}</span>${p.ref_no ? `<span>طلب ${esc(p.ref_no)}</span>` : ''}</div>
+      <div class="lb-top"><div class="lb-mer"><b>${esc(m.name || '')}</b>${p.ref_no ? `<span>طلب ${esc(p.ref_no)}</span>` : m.phone ? `<span dir="ltr">${esc(m.phone)}</span>` : ''}</div>
+        <div class="lb-logo">${set.logo_url ? `<img src="${esc(set.logo_url)}" alt="">` : `<b>${esc(set.company_name || '')}</b>`}${p.service_type !== 'normal' ? `<i>${SERV[p.service_type]}</i>` : ''}</div></div>
+      <div class="lb-mid"><div class="lb-rcv"><b>${esc(p.receiver_name)}</b><b class="lb-ph" dir="ltr">${esc(p.receiver_phone)}</b>${p.receiver_phone2 ? `<span dir="ltr">${esc(p.receiver_phone2)}</span>` : ''}</div>
+        <div class="lb-amt"><b>${p.qty || 1}</b><small>العدد</small><b>${fmt(p.cod_amount)} JOD</b><small>تحصيل عند الاستلام</small></div></div>
+      <div class="lb-addr">${esc(addr)}</div>
+      ${notes ? `<div class="lb-notes"><b>الملاحظات:</b><br>${esc(notes)}</div>` : ''}
+      ${p.items ? `<div class="lb-items"><b>المحتوى:</b> ${esc(p.items)} عدد ${p.qty || 1}</div>` : ''}
+      <div class="lb-bcw"><svg class="lb-bc" data-v="${p.number}"></svg></div>
+      ${foot ? `<div class="lb-foot">${esc(foot)}</div>` : ''}
     </div>`;
   }).join('');
-  a.querySelectorAll('.lb-bc').forEach(s => { try { window.JsBarcode(s, s.dataset.v, {format: 'CODE128', height: small ? 34 : 46, width: small ? 1.6 : 2, fontSize: small ? 12 : 15, margin: 0}); } catch (e) {} });
+  a.querySelectorAll('.lb-bc').forEach(s => { try { window.JsBarcode(s, s.dataset.v, {format: 'CODE128', height: small ? 42 : 60, width: small ? 2 : 2.6, fontSize: small ? 14 : 18, fontOptions: 'bold', margin: 0}); } catch (e) {} });
   showPrint(a, bar, `معاينة ${list.length} بوليصة`, size);
   setTimeout(() => { try { window.print(); } catch (e) {} }, 450);
 }
@@ -558,14 +563,14 @@ async function printStatement(st) {
 const FIELDS = {number: 'رقم الطرد', ref_no: 'رقم طلب التاجر', merchant_name: 'اسم التاجر', merchant_phone: 'هاتف التاجر', receiver_name: 'اسم المستلم',
   receiver_phone: 'موبايل المستلم', receiver_phone2: 'موبايل ثاني', city: 'المدينة', area: 'المنطقة', city_area: 'المدينة - المنطقة', address: 'العنوان',
   cod_amount: 'التحصيل شامل التوصيل', goods_value: 'قيمة البضاعة (بدون توصيل)', delivery_fee: 'أجرة التوصيل', items: 'المحتوى', qty: 'العدد', weight: 'الوزن',
-  last_note: 'ملاحظات', service: 'نوع الخدمة', status: 'الحالة', created_date: 'تاريخ الإنشاء', location_url: 'رابط الموقع',
+  notes: 'ملاحظات الطرد', last_note: 'آخر ملاحظة حالة', service: 'نوع الخدمة', status: 'الحالة', created_date: 'تاريخ الإنشاء', location_url: 'رابط الموقع',
   inspection: 'المعاينة', flags: 'ملاحظات التعامل (كلها)', fragile: 'قابل للكسر (نعم/لا)', perishable: 'قابل للتلف (نعم/لا)', liquid: 'سوائل (نعم/لا)'};
 // أعمدة نموذج الرفع (نفسها بالتصدير الكامل، فالملف المصدّر بينرفع مرة ثانية بدون تعديل)
 const UP_COLS = [['receiver_name', 'اسم المستلم', ['الاسم', 'اسم الزبون', 'المستلم', 'اسم العميل']], ['receiver_phone', 'الموبايل', ['رقم الموبايل', 'الهاتف', 'رقم الهاتف', 'موبايل', 'الجوال', 'رقم المستلم']],
   ['receiver_phone2', 'موبايل ثاني', ['هاتف ثاني', 'رقم ثاني']], ['city', 'المحافظة', ['المدينة']], ['area', 'المنطقة', ['الحي']], ['address', 'العنوان بالتفصيل', ['العنوان', 'عنوان المستلم', 'وصف العنوان']],
   ['cod_amount', 'التحصيل شامل التوصيل', ['المبلغ', 'التحصيل', 'السعر', 'قيمة التحصيل', 'المطلوب']], ['items', 'المحتوى', ['الوصف', 'المنتج', 'المنتجات', 'وصف الطرد']], ['qty', 'العدد', ['الكمية']],
   ['inspection', 'المعاينة', []], ['fragile', 'قابل للكسر', []], ['perishable', 'قابل للتلف', []], ['liquid', 'سوائل', []],
-  ['service', 'نوع الخدمة', []], ['last_note', 'ملاحظات', ['ملاحظة', 'الملاحظات']], ['ref_no', 'رقم طلب التاجر', ['رقم الطلب', 'رقم الطلبية']], ['location_url', 'رابط الموقع', ['الموقع']]];
+  ['service', 'نوع الخدمة', []], ['notes', 'ملاحظات', ['ملاحظة', 'الملاحظات']], ['ref_no', 'رقم طلب التاجر', ['رقم الطلب', 'رقم الطلبية']], ['location_url', 'رابط الموقع', ['الموقع']]];
 const DEFAULT_TPL = {name: 'تصدير كامل (نفس نموذج الرفع)', columns: [['number', 'رقم الطرد'], ['merchant_name', 'التاجر'], ...UP_COLS.map(c => [c[0], c[1]]),
   ['status', 'الحالة'], ['delivery_fee', 'أجرة التوصيل'], ['created_date', 'تاريخ الإنشاء']].map(([f, h]) => ({h, f})), area_map: {}, sheet_name: 'الطرود'};
 function fieldVal(p, f, tpl) {
@@ -603,7 +608,7 @@ V.dlvexport = async () => {
     `<div class="note">كيف تعمل قالب: نزّل من حساب الشركة التانية «ملف رفع الشحنات» الفاضي، وشوف أسماء الأعمدة عندهم بالترتيب. أضف عمود لكل واحد واختار شو ينحط فيه من عنا، أو قيمة ثابتة (مثل اسم الخدمة عندهم). وإذا أسماء المناطق عندهم مختلفة، اكتبها بخانة «أسماء المناطق عندهم».</div>`;
 };
 function tplForm(t) {
-  t = t || {name: '', columns: [{h: 'اسم المستلم', f: 'receiver_name'}, {h: 'رقم الهاتف', f: 'receiver_phone'}, {h: 'المدينة', f: 'city'}, {h: 'المنطقة', f: 'area'}, {h: 'العنوان', f: 'address'}, {h: 'المبلغ', f: 'cod_amount'}, {h: 'ملاحظات', f: 'last_note'}], area_map: {}, sheet_name: 'Sheet1'};
+  t = t || {name: '', columns: [{h: 'اسم المستلم', f: 'receiver_name'}, {h: 'رقم الهاتف', f: 'receiver_phone'}, {h: 'المدينة', f: 'city'}, {h: 'المنطقة', f: 'area'}, {h: 'العنوان', f: 'address'}, {h: 'المبلغ', f: 'cod_amount'}, {h: 'ملاحظات', f: 'notes'}], area_map: {}, sheet_name: 'Sheet1'};
   const rowH = c => `<div class="dl-tc"><input class="inl" data-tc="h" placeholder="اسم العمود عندهم" value="${esc(c.h)}"><select class="inl" data-tc="f"><option value="">قيمة ثابتة ←</option>${Object.entries(FIELDS).map(([k, v]) => `<option value="${k}" ${k === c.f ? 'selected' : ''}>${v}</option>`).join('')}</select><input class="inl" data-tc="v" placeholder="القيمة الثابتة" value="${esc(c.v ?? '')}"><button class="btn sm ghost" type="button" data-act="dlTcDel">✕</button></div>`;
   $('#mtitle').textContent = t.id ? 'تعديل قالب ' + t.name : 'قالب تصدير جديد';
   $('#mform').innerHTML = `<div class="fgrid"><label class="fld" for="tp_n"><span>اسم الشركة / القالب *</span><input id="tp_n" required value="${esc(t.name)}"></label>
@@ -683,6 +688,7 @@ V.dlvdrv = async () => {
     <div class="dl-drv">${list.map(p => `<div class="dl-dc st-${p.status}">
       <div class="row" style="justify-content:space-between"><b>#${p.number}</b>${sp(p.status)}</div>
       <div class="dl-dn">${esc(p.receiver_name)}</div><div class="row">${handling(p, true)}</div><div class="dl-dz">📍 ${esc(zName(p.zone_id))}</div>${p.address ? `<div class="m">${esc(p.address)}</div>` : ''}
+      ${p.notes ? `<div class="dl-dnote">📝 ${esc(p.notes)}</div>` : ''}
       ${p.last_note && p.status === 'postponed' ? `<div class="dl-dnote">${esc(p.last_note)}${p.postponed_to ? ' — ' + p.postponed_to : ''}</div>` : ''}
       <div class="row" style="justify-content:space-between"><small class="m">${esc(mName(p.merchant_id))} · ${esc(p.items || '')}</small><b class="dl-dcod">${jd(p.cod_amount)}</b></div>
       <div class="dl-da"><a class="btn" href="tel:${esc(p.receiver_phone)}">📞 اتصال</a><a class="btn" href="${waLink(p.receiver_phone)}" target="_blank" rel="noopener">💬 واتساب</a>
@@ -738,6 +744,7 @@ V.dlvset = async () => {
     <label class="fld" for="ds_sz"><span>مقاس البوليصة الافتراضي</span><select id="ds_sz">${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${k === s.label_size ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <label class="fld" for="ds_f"><span>أجرة التوصيل الافتراضية</span><input id="ds_f" type="number" step="any" value="${N(s.default_fee)}"></label>
     <label class="fld" for="ds_r"><span>رسوم الراجع الافتراضية</span><input id="ds_r" type="number" step="any" value="${N(s.default_return_fee)}"></label>
+    <label class="fld wide" for="ds_ft"><span>النص أسفل البوليصة</span><input id="ds_ft" value="${esc(s.label_footer ?? '')}"></label>
     <label class="fld" for="ds_h"><span>الطرد عالق بعد (ساعة)</span><input id="ds_h" type="number" value="${N(s.stuck_hours || 48)}"></label>
     ${SK.map(k => `<label class="fld" for="ds_st_${k}"><span>اسم حالة «${STS[k][0]}»</span><input id="ds_st_${k}" value="${esc(s.status_labels?.[k] || '')}" placeholder="${STS[k][0]}"></label>`).join('')}
   </div><div class="fact"><button class="btn pri" data-act="dlSaveSet">حفظ الإعدادات</button></div></div>`;
@@ -899,7 +906,7 @@ Object.assign(A, {
     const labels = {}; SK.forEach(k => { const v = $('#ds_st_' + k).value.trim(); if (v) labels[k] = v; });
     await db.upd('dlv_settings', {id: 1}, {company_name: $('#ds_n').value.trim() || 'صابر للتوصيل', company_phone: $('#ds_p').value.trim() || null, logo_url: $('#ds_l').value.trim() || null,
       label_size: $('#ds_sz').value, default_fee: N($('#ds_f').value), default_return_fee: N($('#ds_r').value), stuck_hours: N($('#ds_h').value) || 48,
-      status_labels: labels});
+      status_labels: labels, label_footer: $('#ds_ft').value.trim() || null});
     await loadRefs(); toast('انحفظت الإعدادات'); rer();
   }
 });
@@ -969,7 +976,7 @@ function rowFromSheet(r, map) {
   const addr = [z && isGov(z) && area && nk(area) !== nk(z.city) ? area : '', g('address')].filter(Boolean).join('، ');
   const flags = ['fragile', 'perishable', 'liquid'].filter(f => yes(g(f)));
   const row = {receiver_name: g('receiver_name'), receiver_phone: phone, receiver_phone2: ph2 || null, zone_id: z?.id, address: addr || null,
-    cod_amount: N(String(g('cod_amount')).replace(/[^\d.]/g, '')), items: g('items') || null, qty: Math.max(1, N(g('qty')) || 1), last_note: g('last_note') || null, ref_no: g('ref_no') || null,
+    cod_amount: N(String(g('cod_amount')).replace(/[^\d.]/g, '')), items: g('items') || null, qty: Math.max(1, N(g('qty')) || 1), notes: g('notes') || null, ref_no: g('ref_no') || null,
     location_url: g('location_url') || null, inspection: inspOf(g('inspection')) || undefined, flags, service_type: servOf(g('service'))};
   const why = !row.receiver_name ? 'الاسم ناقص' : !PHONE_RE.test(phone) ? 'رقم غلط' : !z ? `منطقة مش معروفة «${city} ${area}»` : z && isGov(z) && !addr ? 'العنوان ناقص' : '';
   return {row, why};
@@ -993,7 +1000,7 @@ function importForm() {
       const hdr = (data[0] || []).map(nk), map = {};
       UP_COLS.forEach(([k, h, al]) => { const i = hdr.findIndex(x => x && [h, ...al].some(a => nk(a) === x)); if (i >= 0) map[k] = i; });
       if (map.receiver_name == null || map.receiver_phone == null) {   // ملف قديم بدون عناوين معروفة: الترتيب الثابت
-        ['receiver_name', 'receiver_phone', 'city', 'area', 'address', 'cod_amount', 'items', 'last_note', 'ref_no'].forEach((k, i) => map[k] = i);
+        ['receiver_name', 'receiver_phone', 'city', 'area', 'address', 'cod_amount', 'items', 'notes', 'ref_no'].forEach((k, i) => map[k] = i);
       }
       rows = data.slice(1).filter(r => r.some(c => String(c).trim())).map(r => rowFromSheet(r, map));
       const bad = rows.filter(r => r.why);

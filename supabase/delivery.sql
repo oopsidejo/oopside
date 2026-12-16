@@ -179,6 +179,8 @@ create table if not exists dlv_parcels (
 -- تفاصيل التعامل مع الطرد: المعاينة + قابل للكسر / للتلف / سوائل
 alter table dlv_parcels add column if not exists inspection text not null default 'view';
 alter table dlv_parcels add column if not exists flags text[] not null default '{}';
+alter table dlv_parcels add column if not exists notes text;   -- ملاحظات الطرد (بتنطبع على البوليصة)
+alter table dlv_settings add column if not exists label_footer text default 'تعتبر هذه الإرسالية وصل استلام وتسليم للطرد، والشركة لا تتحمل أي مسؤولية عن محتوى الطرد';
 alter table dlv_merchants add column if not exists default_inspection text not null default 'view';
 do $$ begin
   alter table dlv_parcels add constraint dlv_parcels_inspection_chk check (inspection in ('view','open','forbidden'));
@@ -251,7 +253,7 @@ begin
       new.receiver_phone := old.receiver_phone; new.zone_id := old.zone_id; new.partner_id := old.partner_id;
       new.driver_settlement_id := old.driver_settlement_id; new.merchant_payment_id := old.merchant_payment_id;
       new.return_statement_id := old.return_statement_id; new.driver_commission := old.driver_commission;
-      new.inspection := old.inspection; new.flags := old.flags; new.items := old.items; new.address := old.address;
+      new.inspection := old.inspection; new.flags := old.flags; new.notes := old.notes; new.items := old.items; new.address := old.address;
       new.collected_amount := case when new.status = 'delivered' then old.cod_amount else null end;
     elsif r = 'merchant' then
       if old.status <> 'review' then raise exception 'لا يمكن تعديل الطرد بعد المراجعة'; end if;
@@ -323,7 +325,7 @@ language sql stable as $$
   select
     (coalesce(f->>'q','') = '' or p.number::text = f->>'q' or p.receiver_phone like '%' || (f->>'q') || '%'
        or p.receiver_phone2 like '%' || (f->>'q') || '%' or p.receiver_name ilike '%' || (f->>'q') || '%'
-       or p.ref_no ilike '%' || (f->>'q') || '%' or p.address ilike '%' || (f->>'q') || '%' or p.partner_ref = f->>'q')
+       or p.ref_no ilike '%' || (f->>'q') || '%' or p.address ilike '%' || (f->>'q') || '%' or p.notes ilike '%' || (f->>'q') || '%' or p.partner_ref = f->>'q')
     and (cardinality(dlv_arr(f,'numbers')) = 0 or p.number::text = any(dlv_arr(f,'numbers')))
     and (cardinality(dlv_arr(f,'status')) = 0 or p.status = any(dlv_arr(f,'status')))
     and (cardinality(dlv_arr(f,'merchant')) = 0 or p.merchant_id::text = any(dlv_arr(f,'merchant')))

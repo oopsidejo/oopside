@@ -39,7 +39,7 @@ Deno.serve(async (req) => {
     const { data, error } = await sb.from('dlv_parcels').insert({
       merchant_id: m.id, receiver_name: it.receiver_name, receiver_phone: phone, receiver_phone2: it.receiver_phone2 || null,
       zone_id: zone.id, address: [zone.area === zone.city && it.area && it.area !== zone.city ? it.area : '', it.address].filter(Boolean).join('، ') || null, location_url: it.location_url || null, cod_amount: Number(it.cod_amount) || 0,
-      items: it.items || null, qty: Number(it.qty) || 1, last_note: it.notes || null, ref_no: it.ref_no || null,
+      items: it.items || null, qty: Number(it.qty) || 1, notes: it.notes || null, ref_no: it.ref_no || null,
       service_type: ['normal', 'express', 'exchange'].includes(it.service_type) ? it.service_type : 'normal',
       status: 'review', source: 'api',
       inspection: ['view', 'open', 'forbidden'].includes(it.inspection) ? it.inspection : (m.default_inspection || 'view'),
