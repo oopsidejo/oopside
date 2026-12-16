@@ -559,7 +559,7 @@ async function parcelInfo(id) {
 }
 
 /* ================= الطباعة: بوالص 5×8 وغيرها + الكشوفات ================= */
-const SIZES = {'50x80': '5×8 سم', '100x150': '10×15 سم', '100x100': '10×10 سم', 'A4': 'A4 — 4 بالصفحة'};
+const SIZES = {'r80': 'طابعة فواتير 8 سم (قص تلقائي)', '50x80': '5×8 سم', '100x150': '10×15 سم', '100x100': '10×10 سم', 'A4': 'A4 — 4 بالصفحة'};
 function printArea(cls) {
   let a = $('#dlPrint'); if (!a) { a = document.createElement('div'); a.id = 'dlPrint'; document.body.appendChild(a); }
   let bar = $('#dlPrintBar'); if (!bar) { bar = document.createElement('div'); bar.id = 'dlPrintBar'; document.body.appendChild(bar); }
@@ -583,11 +583,12 @@ async function printParcels(ids) {
   if (toMark.length && R() === 'staff') { await db.rpc('dlv_bulk', {ids: toMark, patch: {status: 'printed', note: 'طباعة البوليصة'}}); }
 }
 function renderLabels(list, size) {
-  const set = D().set, a4 = size === 'A4';
-  const [w, h] = a4 ? [96, 138] : size.split('x').map(Number);
-  const small = !a4 && w * h <= 4000;
-  pageCss(`@page{size:${a4 ? 'A4' : w + 'mm ' + h + 'mm'};margin:${a4 ? '6mm' : '0'}} #dlPrint .lb{width:${w}mm;height:${h}mm}`);
-  const [a, bar] = printArea('labels ' + (a4 ? 'a4 ' : '') + (small ? 'small' : ''));
+  const set = D().set, a4 = size === 'A4', roll = size === 'r80';
+  // r80: رول حراري عرضه 8 سم، المساحة المطبوعة 72 مم، وكل بوليصة صفحة لحالها فالطابعة بتقصّ بعد كل وحدة
+  const [w, h] = a4 ? [96, 138] : roll ? [72, 112] : size.split('x').map(Number);
+  const small = !a4 && !roll && w * h <= 4000;
+  pageCss(`@page{size:${a4 ? 'A4' : roll ? '80mm 116mm' : w + 'mm ' + h + 'mm'};margin:${a4 ? '6mm' : roll ? '2mm 4mm' : '0'}} #dlPrint .lb{width:${w}mm;height:${h}mm}`);
+  const [a, bar] = printArea('labels ' + (a4 ? 'a4 ' : '') + (roll ? 'roll ' : '') + (small ? 'small' : ''));
   const foot = set.label_footer ?? 'تعتبر هذه الإرسالية وصل استلام وتسليم للطرد، والشركة لا تتحمل أي مسؤولية عن محتوى الطرد';
   a.innerHTML = list.map(p => {
     const m = byId(D().merchants, p.merchant_id) || {}, z = zObj(p.zone_id) || {};
