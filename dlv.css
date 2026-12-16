@@ -95,3 +95,5 @@ tr.dl-tot td{background:var(--surface-2);font-weight:600}
 .roll .lb-rcv b{font-size:12pt}.roll .lb-rcv .lb-ph{font-size:13pt}.roll .lb-amt b{font-size:13pt}.roll .lb-addr{font-size:11pt}
 .roll .lb-bc{max-height:26mm}
 @media print{#dlPrint .lb:last-child{page-break-after:auto;break-after:auto}}
+/* الرول: البوليصة بالنص (5 مم من كل جهة) عشان ما تنقص من اليمين بالعربي */
+#dlPrint.roll .lb,#dlPrint.show.roll .lb{margin:0 auto!important}
