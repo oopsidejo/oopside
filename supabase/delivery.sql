@@ -176,6 +176,13 @@ create table if not exists dlv_parcels (
   created_at       timestamptz default now(),
   updated_at       timestamptz default now()
 );
+-- تفاصيل التعامل مع الطرد: المعاينة + قابل للكسر / للتلف / سوائل
+alter table dlv_parcels add column if not exists inspection text not null default 'view';
+alter table dlv_parcels add column if not exists flags text[] not null default '{}';
+alter table dlv_merchants add column if not exists default_inspection text not null default 'view';
+do $$ begin
+  alter table dlv_parcels add constraint dlv_parcels_inspection_chk check (inspection in ('view','open','forbidden'));
+exception when duplicate_object then null; end $$;
 create index if not exists dlv_p_status_idx   on dlv_parcels(status);
 create index if not exists dlv_p_merchant_idx on dlv_parcels(merchant_id, created_at desc);
 create index if not exists dlv_p_driver_idx   on dlv_parcels(driver_id, status);
@@ -244,6 +251,7 @@ begin
       new.receiver_phone := old.receiver_phone; new.zone_id := old.zone_id; new.partner_id := old.partner_id;
       new.driver_settlement_id := old.driver_settlement_id; new.merchant_payment_id := old.merchant_payment_id;
       new.return_statement_id := old.return_statement_id; new.driver_commission := old.driver_commission;
+      new.inspection := old.inspection; new.flags := old.flags; new.items := old.items; new.address := old.address;
       new.collected_amount := case when new.status = 'delivered' then old.cod_amount else null end;
     elsif r = 'merchant' then
       if old.status <> 'review' then raise exception 'لا يمكن تعديل الطرد بعد المراجعة'; end if;
@@ -327,6 +335,8 @@ language sql stable as $$
     and (coalesce(f->>'cod_min','') = '' or p.cod_amount >= (f->>'cod_min')::numeric)
     and (coalesce(f->>'cod_max','') = '' or p.cod_amount <= (f->>'cod_max')::numeric)
     and (coalesce(f->>'service','') = '' or p.service_type = f->>'service')
+    and (coalesce(f->>'inspection','') = '' or p.inspection = f->>'inspection')
+    and (coalesce(f->>'flag','') = '' or (f->>'flag') = any(p.flags))
     and (coalesce(f->>'source','') = '' or p.source = f->>'source')
     and (coalesce(f->>'partner','') = '' or (f->>'partner' = 'none' and p.partner_id is null) or p.partner_id::text = f->>'partner')
     and (coalesce(f->>'assigned','') = '' or (f->>'assigned' = 'yes') = (p.driver_id is not null))

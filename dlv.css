@@ -92,3 +92,5 @@ tr.dl-tot td{background:var(--surface-2);font-weight:600}
 @media (max-width:700px){.dl-tc{grid-template-columns:1fr 1fr}.dl-bulk{top:0}}
 .lb-no{text-align:left}.lb-no small{display:block;font-size:8pt}.lb-no b{font-size:13pt;letter-spacing:.5px}
 .small .lb-no b{font-size:11pt}
+.lb-fl{display:flex;flex-wrap:wrap;gap:1mm}.lb-fl b{border:1.5px solid #000;padding:0 1.5mm;font-size:8.5pt;font-weight:800}
+.small .lb-fl b{font-size:7pt}

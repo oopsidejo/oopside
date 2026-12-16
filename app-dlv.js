@@ -64,6 +64,11 @@ const sl = k => D().set.status_labels?.[k] || STS[k]?.[0] || k;
 const sp = k => pill(sl(k), STS[k]?.[1]);
 const SERV = {normal: 'عادي', express: 'مستعجل', exchange: 'تبديل'};
 const SRC = {admin: 'الإدارة', merchant: 'التاجر', api: 'API', import: 'استيراد'};
+const INSP = {view: 'يسمح بالمعاينة', open: 'يسمح بالفتح والتجربة', forbidden: 'ممنوع المعاينة'};
+const FLAGS = {fragile: 'قابل للكسر', perishable: 'قابل للتلف', liquid: 'سوائل'};
+// شارات التعامل مع الطرد (للقائمة والتفاصيل والمندوب)
+const handling = (p, all) => [p.inspection === 'forbidden' ? pill('⛔ ممنوع المعاينة', 'bad') : p.inspection === 'open' ? pill('📦 يسمح بالفتح والتجربة', 'info') : all ? pill('👁 يسمح بالمعاينة', '') : '',
+  ...(p.flags || []).map(f => pill(f === 'fragile' ? '🍷 قابل للكسر' : f === 'perishable' ? '⏳ قابل للتلف' : '💧 سوائل', 'warn'))].filter(Boolean).join(' ');
 const REASONS = {postponed: ['الزبون طلب تأجيل', 'ما رد على التلفون', 'مغلق / خارج التغطية', 'مش بالبيت', 'العنوان مش واضح'],
   rejected: ['رفض الاستلام', 'السعر مش متفق عليه', 'البضاعة مش مطابقة', 'الزبون ما طلب', 'بدو يفتح الطرد قبل الدفع'],
   cancelled: ['إلغاء من التاجر', 'إلغاء من الزبون', 'طلب مكرر', 'رقم غلط']};
@@ -97,7 +102,7 @@ function zoneOptions(sel, filter = '') {
 
 /* ================= الفلترة ================= */
 const emptyF = () => ({q: '', status: [], merchant: [], driver: [], city: [], zone: [], df: 'created_at', preset: 'all', from: '', to: '',
-  cod_min: '', cod_max: '', service: '', source: '', partner: '', assigned: '', driver_settled: '', merchant_paid: '', returned: '', exported: '', stuck: ''});
+  cod_min: '', cod_max: '', service: '', source: '', inspection: '', flag: '', partner: '', assigned: '', driver_settled: '', merchant_paid: '', returned: '', exported: '', stuck: ''});
 const PRESETS = {all: 'كل الأوقات', today: 'اليوم', yesterday: 'أمس', d7: 'آخر 7 أيام', month: 'هذا الشهر', last_month: 'الشهر الماضي', custom: 'من - إلى'};
 const DFS = {created_at: 'تاريخ الإنشاء', delivered_at: 'تاريخ التوصيل', out_at: 'تاريخ الخروج للتوصيل', updated_at: 'آخر تحديث'};
 const GROUPS = {'': 'بدون تجميع', created_day: 'تاريخ الإنشاء (يومي)', created_month: 'تاريخ الإنشاء (شهري)', delivered_day: 'تاريخ التوصيل (يومي)',
@@ -116,7 +121,7 @@ function serverF(f) {
   delete o.preset; return o;
 }
 const activeCount = f => ['merchant', 'driver', 'city', 'zone'].filter(k => f[k].length).length +
-  ['cod_min', 'cod_max', 'service', 'source', 'partner', 'assigned', 'driver_settled', 'merchant_paid', 'returned', 'exported', 'stuck'].filter(k => f[k]).length;
+  ['cod_min', 'cod_max', 'service', 'source', 'inspection', 'flag', 'partner', 'assigned', 'driver_settled', 'merchant_paid', 'returned', 'exported', 'stuck'].filter(k => f[k]).length;
 
 function multiDD(label, key, items, sel) {
   return `<details class="dlms" data-ms="${key}"><summary><span>${label}</span><b>${sel.length ? sel.length + ' محدد' : 'الكل'}</b></summary><div>
@@ -172,7 +177,7 @@ V.dlvparcels = V.dlvmparcels = async () => {
   const ac = activeCount(f);
   const cols = [
     {h: '<input type="checkbox" data-dchg="selPage" aria-label="تحديد الصفحة">', f: p => `<input type="checkbox" data-dsel="${p.id}" ${LS.sel.has(p.id) ? 'checked' : ''}>`},
-    {h: 'رقم الطرد', f: p => `<button class="btn sm" data-act="dlInfo" data-id="${p.id}">${p.number}</button>${p.service_type !== 'normal' ? ' ' + pill(SERV[p.service_type], 'brand') : ''}${p.exported_at ? ' ' + pill('مُصدّر', 'info') : ''}`},
+    {h: 'رقم الطرد', f: p => `<button class="btn sm" data-act="dlInfo" data-id="${p.id}">${p.number}</button>${p.service_type !== 'normal' ? ' ' + pill(SERV[p.service_type], 'brand') : ''}${p.exported_at ? ' ' + pill('مُصدّر', 'info') : ''}${p.inspection === 'forbidden' || (p.flags || []).length ? '<br>' + handling(p) : ''}`},
     ...(staff ? [{h: 'التاجر', f: p => esc(mName(p.merchant_id))}] : []),
     {h: 'المستلم', f: p => `${esc(p.receiver_name)}<br><small class="m" dir="ltr">${esc(p.receiver_phone)}</small>`},
     {h: 'المنطقة', f: p => esc(zName(p.zone_id))},
@@ -204,6 +209,7 @@ V.dlvparcels = V.dlvmparcels = async () => {
       <label class="fld"><span>التحصيل من</span><input type="number" data-fs="cod_min" value="${esc(f.cod_min)}"></label>
       <label class="fld"><span>التحصيل إلى</span><input type="number" data-fs="cod_max" value="${esc(f.cod_max)}"></label>
       ${sel1('نوع الخدمة', 'service', SERV, f.service)}${sel1('مصدر الطرد', 'source', SRC, f.source)}
+      ${sel1('المعاينة', 'inspection', INSP, f.inspection)}${sel1('التعامل مع الطرد', 'flag', FLAGS, f.flag)}
       ${staff ? sel1('التعيين', 'assigned', {yes: 'معيّن لمندوب', no: 'بدون مندوب'}, f.assigned) : ''}
       ${sel1('تسوية المندوب', 'driver_settled', {yes: 'مسوّى', no: 'غير مسوّى'}, f.driver_settled)}
       ${sel1('الدفع للتاجر', 'merchant_paid', {yes: 'مدفوع', no: 'غير مدفوع'}, f.merchant_paid)}
@@ -331,6 +337,8 @@ function parcelForm(p) {
     <label class="fld" for="pf_srv"><span>نوع الخدمة</span><select id="pf_srv">${Object.entries(SERV).map(([k, v]) => `<option value="${k}" ${k === p.service_type ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     <label class="fld" for="pf_items"><span>المحتوى</span><input id="pf_items" value="${esc(p.items)}" placeholder="ملابس، عطر…"></label>
     <label class="fld" for="pf_qty"><span>العدد</span><input id="pf_qty" type="number" min="1" value="${esc(p.qty || 1)}"></label>
+    <label class="fld" for="pf_insp"><span>المعاينة عند الاستلام</span><select id="pf_insp">${Object.entries(INSP).map(([k, v]) => `<option value="${k}" ${k === (p.inspection || byId(D().merchants, mid)?.default_inspection || 'view') ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+    <div class="fld wide"><span>ملاحظات التعامل مع الطرد</span><div class="checks">${Object.entries(FLAGS).map(([k, v]) => `<label class="ck"><input type="checkbox" name="pf_flag" value="${k}" ${(p.flags || []).includes(k) ? 'checked' : ''}><span>${v}</span></label>`).join('')}</div></div>
     ${staff ? `<label class="fld" for="pf_drv"><span>المندوب</span><select id="pf_drv"><option value="">— بدون —</option>${D().drivers.filter(d => d.active || d.id === p.driver_id).map(d => `<option value="${d.id}" ${d.id === p.driver_id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>` : ''}
     <label class="fld wide" for="pf_note"><span>ملاحظات</span><textarea id="pf_note" rows="2">${isNew ? '' : esc(p.last_note)}</textarea></label>
    </div>
@@ -347,7 +355,7 @@ function parcelForm(p) {
     const gz = isGov(zObj(z)); $('#pf_addr').required = gz; $('#pf_addrL').textContent = gz ? `عنوان المستلم بالتفصيل * (داخل ${zObj(z).city})` : 'عنوان المستلم بالتفصيل';
     $('#dlFee').innerHTML = fee == null ? 'اختار المنطقة لتشوف أجرة التوصيل' : `أجرة التوصيل <b>${jd(fee)}</b> · صافي التاجر عند التسليم <b>${jd(cod - fee)}</b>`;
   };
-  $('#mform').oninput = feePrev; $('#mform').onchange = feePrev; feePrev();
+  $('#mform').oninput = feePrev; $('#mform').onchange = e => { if (isNew && e?.target?.id === 'pf_m') { const m = byId(D().merchants, e.target.value); if (m?.default_inspection) $('#pf_insp').value = m.default_inspection; } feePrev(); }; feePrev();
   $('#pf_ph').addEventListener('blur', phoneCheck);
   $('#mform').onsubmit = async e => {
     e.preventDefault(); const btn = $('#fsave'), err = m => { $('#ferr').textContent = m; btn.disabled = false; }; btn.disabled = true;
@@ -357,7 +365,8 @@ function parcelForm(p) {
     if (isGov(zObj($('#dlZsel').value)) && !$('#pf_addr').value.trim()) return err('اكتب عنوان المستلم بالتفصيل (المنطقة والشارع) لأنه خارج عمان');
     const row = {ref_no: $('#pf_ref').value.trim() || null, receiver_name: $('#pf_name').value.trim(), receiver_phone: ph.replace(/^\+?962/, '0'), receiver_phone2: ph2 || null,
       zone_id: N($('#dlZsel').value), address: $('#pf_addr').value.trim() || null, location_url: $('#pf_loc').value.trim() || null, cod_amount: N($('#pf_cod').value),
-      service_type: $('#pf_srv').value, items: $('#pf_items').value.trim() || null, qty: Math.max(1, N($('#pf_qty').value)), last_note: $('#pf_note').value.trim() || null};
+      service_type: $('#pf_srv').value, items: $('#pf_items').value.trim() || null, qty: Math.max(1, N($('#pf_qty').value)), last_note: $('#pf_note').value.trim() || null,
+      inspection: $('#pf_insp').value, flags: $$('input[name=pf_flag]:checked').map(x => x.value)};
     if (staff) { row.merchant_id = N($('#pf_m').value); if (!row.merchant_id) return err('اختار التاجر'); row.driver_id = $('#pf_drv').value ? N($('#pf_drv').value) : null;
       const fv = $('#pf_fee').value; row.delivery_fee = fv === '' ? (isNew ? null : calcFee(row.merchant_id, row.zone_id)) : N(fv); }
     else row.merchant_id = mid;
@@ -422,6 +431,7 @@ function parseOrder(txt, zones) {
     if (adr) { o.address = adr[1].replace(/^[:\-\s]+/, '').trim(); o.zone = findZone(o.address) || o.zone; continue; }
     const z = findZone(line);
     if (z && !o.address && line.split(/\s+/).length <= 8 && !/عدد|حبه|حبة|قطعه|قطعة/.test(line)) { o.address = line; o.zone = z; continue; }
+    if (/^(ممنوع|بدون|قابل|يسمح|مسموح)\s/.test(nz(line)) && line.split(/\s+/).length <= 5) continue;
     rest.push(line);
   }
   if (!o.receiver_name) { const i = rest.findIndex(l => !/\d/.test(l) && l.split(/\s+/).length <= 4 && !/عدد|حبه|حبة|قطعه|قطعة|توصيل/.test(l)); if (i >= 0) o.receiver_name = rest.splice(i, 1)[0]; }
@@ -431,6 +441,10 @@ function parseOrder(txt, zones) {
     if (q) o.qty = Number(q[1] || q[2] || q[3]);
   }
   if (phones[0]) o.receiver_phone = phones[0]; if (phones[1]) o.receiver_phone2 = phones[1];
+  const all = nz(ar);
+  o.inspection = /ممنوع (ال)?(معاينه|فتح)|بدون (معاينه|فتح)|ما ?بيفتح/.test(all) ? 'forbidden' : /(قابل|يسمح|مسموح) (لل|بال|ب|ال)?(فتح|تجربه)|بيفتح ويجرب/.test(all) ? 'open' : null;
+  o.flags = [/قابل للكسر|زجاج|ينكسر/.test(all) && 'fragile', /قابل للتلف|سريع التلف|يتلف/.test(all) && 'perishable', /سوائل|سائل/.test(all) && 'liquid'].filter(Boolean);
+  if (o.items) o.items = o.items.split(' + ').filter(l => !/^(ممنوع|بدون|قابل|يسمح|مسموح)\s/.test(nz(l).trim())).join(' + ') || null;
   return o;
 }
 function quickParse(txt) {
@@ -439,6 +453,7 @@ function quickParse(txt) {
   const set = (id, v) => { const el = $(id); if (el && v != null && v !== '') el.value = v; };
   set('#pf_name', o.receiver_name); set('#pf_ph', o.receiver_phone); set('#pf_ph2', o.receiver_phone2); set('#pf_cod', o.cod_amount);
   set('#pf_addr', o.address); set('#pf_items', o.items); set('#pf_qty', o.qty); set('#pf_loc', o.location_url);
+  if (o.inspection) $('#pf_insp').value = o.inspection; if (o.flags?.length) $$('input[name=pf_flag]').forEach(c => { if (o.flags.includes(c.value)) c.checked = true; });
   if (o.zone) { $('#dlZq').value = ''; $('#dlZsel').innerHTML = '<option value="">اختر المنطقة…</option>' + zoneOptions(o.zone.id); $('#dlZsel').value = o.zone.id; }
   $('#mform').dispatchEvent(new Event('input')); phoneCheck();
   const miss = [!o.receiver_name && 'الاسم', !o.receiver_phone && 'الرقم', o.cod_amount == null && 'المبلغ', !o.zone && 'المنطقة'].filter(Boolean);
@@ -459,7 +474,7 @@ async function parcelInfo(id) {
       ${kv('المنطقة', esc(zName(p.zone_id)))}${kv('العنوان', esc(p.address || '—') + (p.location_url ? ` <a href="${esc(p.location_url)}" target="_blank" rel="noopener">📍 الموقع</a>` : ''))}
       ${kv('التحصيل', jd(p.cod_amount))}${kv('أجرة التوصيل', jd(p.delivery_fee))}${kv('المحصّل', p.collected_amount != null ? jd(p.collected_amount) : '—')}${kv('صافي التاجر', jd(due(p)))}
       ${staff ? kv('المندوب', esc(dName(p.driver_id))) + kv('عمولة المندوب', jd(p.driver_commission)) : ''}
-      ${kv('المحتوى', esc(p.items || '—') + ' × ' + (p.qty || 1))}${kv('رقم طلب التاجر', esc(p.ref_no || '—'))}
+      ${kv('المحتوى', esc(p.items || '—') + ' × ' + (p.qty || 1))}${kv('التعامل مع الطرد', handling(p, true))}${kv('رقم طلب التاجر', esc(p.ref_no || '—'))}
       ${p.postponed_to ? kv('مؤجل لـ', p.postponed_to) : ''}${kv('كشف المندوب / التاجر', (p.driver_settlement_id ? '#' + p.driver_settlement_id : '—') + ' / ' + (p.merchant_payment_id ? '#' + p.merchant_payment_id : '—'))}
     </div>
     ${edit ? `<div class="row dl-qs">${SK.filter(s => s !== p.status).map(s => `<button class="btn sm" type="button" data-act="dlStatus" data-id="${p.id}" data-st="${s}">${sl(s)}</button>`).join('')}</div>` : ''}
@@ -511,6 +526,7 @@ function renderLabels(list, size) {
       <div class="lb-to"><b>${esc(p.receiver_name)}</b><div class="lb-ph" dir="ltr">${esc(p.receiver_phone)}${p.receiver_phone2 && !small ? ' / ' + esc(p.receiver_phone2) : ''}</div>
         <div class="lb-z">${esc(zName(p.zone_id))}</div>${p.address ? `<div class="lb-ad">${esc(p.address)}</div>` : ''}</div>
       <div class="lb-f"><div class="lb-cod"><small>المطلوب</small><b>${fmt(p.cod_amount)} د.أ</b></div><div class="lb-no"><small>رقم الطرد</small><b>${p.number}</b></div></div>
+      ${p.inspection !== 'view' || (p.flags || []).length ? `<div class="lb-fl">${p.inspection === 'forbidden' ? '<b>ممنوع المعاينة</b>' : p.inspection === 'open' ? '<b>يسمح بالفتح والتجربة</b>' : ''}${(p.flags || []).map(f => `<b>${FLAGS[f] || f}</b>`).join('')}</div>` : ''}
       <div class="lb-m"><span>من: ${esc(m.name || '')}</span><span>${esc(p.items || '')}${p.qty > 1 ? ' ×' + p.qty : ''}</span>${p.ref_no ? `<span>طلب ${esc(p.ref_no)}</span>` : ''}</div>
     </div>`;
   }).join('');
@@ -542,8 +558,16 @@ async function printStatement(st) {
 const FIELDS = {number: 'رقم الطرد', ref_no: 'رقم طلب التاجر', merchant_name: 'اسم التاجر', merchant_phone: 'هاتف التاجر', receiver_name: 'اسم المستلم',
   receiver_phone: 'موبايل المستلم', receiver_phone2: 'موبايل ثاني', city: 'المدينة', area: 'المنطقة', city_area: 'المدينة - المنطقة', address: 'العنوان',
   cod_amount: 'التحصيل شامل التوصيل', goods_value: 'قيمة البضاعة (بدون توصيل)', delivery_fee: 'أجرة التوصيل', items: 'المحتوى', qty: 'العدد', weight: 'الوزن',
-  last_note: 'ملاحظات', service: 'نوع الخدمة', status: 'الحالة', created_date: 'تاريخ الإنشاء', location_url: 'رابط الموقع'};
-const DEFAULT_TPL = {name: 'تصدير كامل (نظامنا)', columns: Object.entries(FIELDS).map(([f, h]) => ({h, f})), area_map: {}, sheet_name: 'Parcels'};
+  last_note: 'ملاحظات', service: 'نوع الخدمة', status: 'الحالة', created_date: 'تاريخ الإنشاء', location_url: 'رابط الموقع',
+  inspection: 'المعاينة', flags: 'ملاحظات التعامل (كلها)', fragile: 'قابل للكسر (نعم/لا)', perishable: 'قابل للتلف (نعم/لا)', liquid: 'سوائل (نعم/لا)'};
+// أعمدة نموذج الرفع (نفسها بالتصدير الكامل، فالملف المصدّر بينرفع مرة ثانية بدون تعديل)
+const UP_COLS = [['receiver_name', 'اسم المستلم', ['الاسم', 'اسم الزبون', 'المستلم', 'اسم العميل']], ['receiver_phone', 'الموبايل', ['رقم الموبايل', 'الهاتف', 'رقم الهاتف', 'موبايل', 'الجوال', 'رقم المستلم']],
+  ['receiver_phone2', 'موبايل ثاني', ['هاتف ثاني', 'رقم ثاني']], ['city', 'المحافظة', ['المدينة']], ['area', 'المنطقة', ['الحي']], ['address', 'العنوان بالتفصيل', ['العنوان', 'عنوان المستلم', 'وصف العنوان']],
+  ['cod_amount', 'التحصيل شامل التوصيل', ['المبلغ', 'التحصيل', 'السعر', 'قيمة التحصيل', 'المطلوب']], ['items', 'المحتوى', ['الوصف', 'المنتج', 'المنتجات', 'وصف الطرد']], ['qty', 'العدد', ['الكمية']],
+  ['inspection', 'المعاينة', []], ['fragile', 'قابل للكسر', []], ['perishable', 'قابل للتلف', []], ['liquid', 'سوائل', []],
+  ['service', 'نوع الخدمة', []], ['last_note', 'ملاحظات', ['ملاحظة', 'الملاحظات']], ['ref_no', 'رقم طلب التاجر', ['رقم الطلب', 'رقم الطلبية']], ['location_url', 'رابط الموقع', ['الموقع']]];
+const DEFAULT_TPL = {name: 'تصدير كامل (نفس نموذج الرفع)', columns: [['number', 'رقم الطرد'], ['merchant_name', 'التاجر'], ...UP_COLS.map(c => [c[0], c[1]]),
+  ['status', 'الحالة'], ['delivery_fee', 'أجرة التوصيل'], ['created_date', 'تاريخ الإنشاء']].map(([f, h]) => ({h, f})), area_map: {}, sheet_name: 'الطرود'};
 function fieldVal(p, f, tpl) {
   const z = zObj(p.zone_id) || {}, m = byId(D().merchants, p.merchant_id) || {};
   const map = tpl.area_map || {}, ca = `${z.city || ''} - ${z.area || ''}`;
@@ -552,6 +576,8 @@ function fieldVal(p, f, tpl) {
     case 'city': return map[z.city] || z.city || ''; case 'area': return map[ca] || map[z.area] || z.area || ''; case 'city_area': return map[ca] || ca;
     case 'goods_value': return N(p.cod_amount) - N(p.delivery_fee); case 'service': return SERV[p.service_type] || '';
     case 'status': return sl(p.status); case 'created_date': return String(p.created_at || '').slice(0, 10);
+    case 'inspection': return INSP[p.inspection] || ''; case 'flags': return (p.flags || []).map(x => FLAGS[x]).join('، ');
+    case 'fragile': case 'perishable': case 'liquid': return (p.flags || []).includes(f) ? 'نعم' : 'لا';
     case 'cod_amount': case 'delivery_fee': case 'qty': case 'weight': case 'number': return p[f] == null ? '' : N(p[f]);
     default: return p[f] ?? '';
   }
@@ -656,7 +682,7 @@ V.dlvdrv = async () => {
     <div class="chips"><button class="chip ${drvTab === 'todo' ? 'on' : ''}" data-act="dlDrvTab" data-id="todo">مهامي (${todo.length})</button><button class="chip ${drvTab === 'done' ? 'on' : ''}" data-act="dlDrvTab" data-id="done">اليوم (${done.length})</button><button class="chip ${drvTab === 'cash' ? 'on' : ''}" data-act="dlDrvTab" data-id="cash">غير مسوّى (${uns.length})</button></div>
     <div class="dl-drv">${list.map(p => `<div class="dl-dc st-${p.status}">
       <div class="row" style="justify-content:space-between"><b>#${p.number}</b>${sp(p.status)}</div>
-      <div class="dl-dn">${esc(p.receiver_name)}</div><div class="dl-dz">📍 ${esc(zName(p.zone_id))}</div>${p.address ? `<div class="m">${esc(p.address)}</div>` : ''}
+      <div class="dl-dn">${esc(p.receiver_name)}</div><div class="row">${handling(p, true)}</div><div class="dl-dz">📍 ${esc(zName(p.zone_id))}</div>${p.address ? `<div class="m">${esc(p.address)}</div>` : ''}
       ${p.last_note && p.status === 'postponed' ? `<div class="dl-dnote">${esc(p.last_note)}${p.postponed_to ? ' — ' + p.postponed_to : ''}</div>` : ''}
       <div class="row" style="justify-content:space-between"><small class="m">${esc(mName(p.merchant_id))} · ${esc(p.items || '')}</small><b class="dl-dcod">${jd(p.cod_amount)}</b></div>
       <div class="dl-da"><a class="btn" href="tel:${esc(p.receiver_phone)}">📞 اتصال</a><a class="btn" href="${waLink(p.receiver_phone)}" target="_blank" rel="noopener">💬 واتساب</a>
@@ -780,9 +806,10 @@ Object.assign(A, {
     const m = id ? byId(D().merchants, id) : null;
     openForm(m ? 'تعديل ' + m.name : 'تاجر جديد', [{k: 'name', l: 'اسم المتجر', req: 1}, {k: 'owner_name', l: 'اسم المسؤول'}, {k: 'phone', l: 'الموبايل'}, {k: 'address', l: 'العنوان', wide: 1},
       {k: 'default_fee', l: 'سعر التوصيل الافتراضي (فاضي = حسب المنطقة)', t: 'number'}, {k: 'return_fee', l: 'رسوم الراجع', t: 'number', def: N(D().set.default_return_fee)},
+      {k: 'default_inspection', l: 'المعاينة الافتراضية لطروده', t: 'select', opts: Object.entries(INSP)},
       {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّال'], ['false', 'موقوف']]}, {k: 'notes', l: 'ملاحظات', t: 'textarea'}],
-      m ? {...m, active: String(m.active)} : {active: 'true'}, async v => {
-        const row = {name: v.name, owner_name: v.owner_name || null, phone: v.phone || null, address: v.address || null, default_fee: v.default_fee, return_fee: N(v.return_fee), active: v.active === 'true', notes: v.notes || null};
+      m ? {...m, active: String(m.active)} : {active: 'true', default_inspection: 'view'}, async v => {
+        const row = {name: v.name, owner_name: v.owner_name || null, phone: v.phone || null, address: v.address || null, default_fee: v.default_fee, return_fee: N(v.return_fee), active: v.active === 'true', notes: v.notes || null, default_inspection: v.default_inspection || 'view'};
         if (m) await db.upd('dlv_merchants', {id: m.id}, row); else await db.ins('dlv_merchants', row);
         await loadRefs(); toast('انحفظ'); rer();
       });
@@ -911,40 +938,79 @@ function scanStation() {
 }
 function beep(ok) { try { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(c.destination); o.start(); o.stop(c.currentTime + .12); } catch (e) {} }
 
-/* ================= استيراد من Excel / CSV ================= */
+/* ================= استيراد من Excel + نموذج الرفع ================= */
+const nk = v => String(v ?? '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\(.*?\)/g, '').replace(/[\s_\-*:]+/g, '').trim();
+const yes = v => /^(نعم|اه|ايوه|yes|y|1|true|✓|✔|x)$/i.test(String(v ?? '').trim());
+const inspOf = v => { const t = nk(v); return !t ? null : /ممنوع|بدون|لا/.test(t) ? 'forbidden' : /فتح|تجربه|تجريب/.test(t) ? 'open' : 'view'; };
+const servOf = v => { const t = nk(v); return /مستعجل|سريع/.test(t) ? 'express' : /تبديل|استبدال/.test(t) ? 'exchange' : 'normal'; };
+async function downloadTemplate() {
+  await loadScript('vendor/xlsx.full.min.js');
+  const X = window.XLSX, wb = X.utils.book_new(); wb.Workbook = {Views: [{RTL: true}]};
+  const amman = D().zones.find(z => z.city === 'عمان' && z.area === 'البيادر') || D().zones.find(z => z.city === 'عمان' && z.active && !isGov(z));
+  const ex = [['محمد حمدان', '0781628700', '', 'عمان', amman?.area || 'البيادر', 'إشارة الصناعة، عمارة 5', 21, 'فرشاة ون ستيب', 3, 'يسمح بالمعاينة', 'لا', 'لا', 'لا', 'عادي', '', 'ORD-1001', ''],
+    ['سارة أحمد', '0791234567', '0771112233', 'إربد', 'إربد', 'الحي الشرقي، قرب مسجد...', 35, 'عطر', 1, 'ممنوع المعاينة', 'نعم', 'لا', 'نعم', 'مستعجل', 'اتصل قبل بساعة', 'ORD-1002', '']];
+  const ws = X.utils.aoa_to_sheet([UP_COLS.map(c => c[1]), ...ex]); ws['!cols'] = UP_COLS.map(c => ({wch: Math.max(12, c[1].length + 4)}));
+  X.utils.book_append_sheet(wb, ws, 'الطرود');
+  const zs = X.utils.aoa_to_sheet([['المحافظة', 'المنطقة'], ...D().zones.filter(z => z.active).map(z => [z.city, z.area])]); zs['!cols'] = [{wch: 14}, {wch: 26}];
+  X.utils.book_append_sheet(wb, zs, 'المناطق المعتمدة');
+  const help = [['طريقة تعبئة نموذج الطرود'], [''], ['• امسح السطرين المثال واكتب طرودك، كل طرد بسطر.'], ['• الحقول الإجبارية: اسم المستلم، الموبايل، المحافظة، التحصيل.'],
+    ['• عمان: اكتب المنطقة بنفس الاسم الموجود بشيت «المناطق المعتمدة».'], ['• باقي المحافظات: اكتب اسم المحافظة بخانة المحافظة والمنطقة، وانتبه تكتب العنوان بالتفصيل.'],
+    ['• التحصيل: المبلغ الكامل اللي بيدفعه الزبون شامل التوصيل.'], ['• المعاينة: يسمح بالمعاينة / ممنوع المعاينة / يسمح بالفتح والتجربة (فاضي = يسمح بالمعاينة).'],
+    ['• قابل للكسر / قابل للتلف / سوائل: نعم أو لا.'], ['• نوع الخدمة: عادي / مستعجل / تبديل.'], ['• ترتيب الأعمدة مش مهم، المهم اسم العمود يضل زي ما هو.']];
+  const hs = X.utils.aoa_to_sheet(help); hs['!cols'] = [{wch: 95}]; X.utils.book_append_sheet(wb, hs, 'تعليمات');
+  X.writeFile(wb, 'نموذج-رفع-الطرود.xlsx');
+}
+function rowFromSheet(r, map) {
+  const g = k => map[k] != null ? String(r[map[k]] ?? '').trim() : '';
+  const city = g('city'), area = g('area');
+  const z = D().zones.find(z => nk(z.area) === nk(area) && (!city || nk(z.city) === nk(city))) || (area ? D().zones.find(z => nk(z.area) === nk(area)) : null)
+    || D().zones.find(z => isGov(z) && (nk(z.city) === nk(city) || nk(z.city) === nk(area)));
+  const phone = cleanPhone(g('receiver_phone')).replace(/^(\+|00)?962/, '0').replace(/^7/, '07'), ph2 = cleanPhone(g('receiver_phone2')).replace(/^(\+|00)?962/, '0').replace(/^7/, '07');
+  const addr = [z && isGov(z) && area && nk(area) !== nk(z.city) ? area : '', g('address')].filter(Boolean).join('، ');
+  const flags = ['fragile', 'perishable', 'liquid'].filter(f => yes(g(f)));
+  const row = {receiver_name: g('receiver_name'), receiver_phone: phone, receiver_phone2: ph2 || null, zone_id: z?.id, address: addr || null,
+    cod_amount: N(String(g('cod_amount')).replace(/[^\d.]/g, '')), items: g('items') || null, qty: Math.max(1, N(g('qty')) || 1), last_note: g('last_note') || null, ref_no: g('ref_no') || null,
+    location_url: g('location_url') || null, inspection: inspOf(g('inspection')) || undefined, flags, service_type: servOf(g('service'))};
+  const why = !row.receiver_name ? 'الاسم ناقص' : !PHONE_RE.test(phone) ? 'رقم غلط' : !z ? `منطقة مش معروفة «${city} ${area}»` : z && isGov(z) && !addr ? 'العنوان ناقص' : '';
+  return {row, why};
+}
 function importForm() {
   const staff = R() === 'staff';
-  $('#mtitle').textContent = 'استيراد طرود من ملف';
-  $('#mform').innerHTML = `<p class="note">ملف Excel أو CSV، أول سطر عناوين، والأعمدة بالترتيب: <b>اسم المستلم، الموبايل، المدينة، المنطقة، العنوان، التحصيل، المحتوى، ملاحظات، رقم طلب التاجر</b>.</p>
+  $('#mtitle').textContent = 'رفع طرود من ملف Excel';
+  $('#mform').innerHTML = `<p class="note">نزّل النموذج، عبّيه، وارفعه هون. ترتيب الأعمدة مش مهم، النظام بيقرأها من أسمائها. وكمان أي ملف طلع من «تصدير كامل» بينرفع مباشرة.</p>
+    <div class="row" style="margin:8px 0"><button class="btn" type="button" data-act="dlTplDown">⬇ تنزيل نموذج Excel</button></div>
     ${staff ? `<label class="fld" for="im_m"><span>التاجر</span><select id="im_m">${D().merchants.filter(m => m.active).map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>` : ''}
-    <input type="file" id="im_f" accept=".xlsx,.xls,.csv"><div id="im_p"></div><p class="lerr" id="ferr"></p>
-    <div class="fact"><button class="btn pri" type="submit" id="fsave" disabled>استيراد</button><button class="btn" type="button" data-act="closeM">إلغاء</button></div>`;
+    <label class="fld" for="im_f"><span>الملف (xlsx أو csv)</span><input type="file" id="im_f" accept=".xlsx,.xls,.csv"></label><div id="im_p"></div><p class="lerr" id="ferr"></p>
+    <div class="fact"><button class="btn pri" type="submit" id="fsave" disabled>رفع الطرود</button><button class="btn" type="button" data-act="closeM">إلغاء</button></div>`;
   let rows = [];
   $('#im_f').onchange = async e => {
+    $('#ferr').textContent = ''; $('#im_p').innerHTML = '<p class="note">عم يقرأ الملف…</p>';
     try {
       await loadScript('vendor/xlsx.full.min.js');
       const wb = window.XLSX.read(await e.target.files[0].arrayBuffer());
-      const data = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, raw: false}).slice(1).filter(r => r.some(c => String(c ?? '').trim()));
-      rows = data.map(r => {
-        const [name, ph, city, area, addr, cod, items, note, ref] = r.map(c => String(c ?? '').trim());
-        const z = D().zones.find(z => z.area === area && (!city || z.city === city)) || D().zones.find(z => z.area === area) || D().zones.find(z => z.city === (city || area) && isGov(z));
-        const phone = cleanPhone(ph).replace(/^\+?962/, '0');
-        const fullAddr = [isGov(z) && area && area !== city ? area : '', addr].filter(Boolean).join('، ');
-        return {receiver_name: name, receiver_phone: phone, zone_id: z?.id, address: fullAddr || null, cod_amount: N(cod), items: items || null, last_note: note || null, ref_no: ref || null, _ok: !!(name && PHONE_RE.test(phone) && z)};
-      });
-      const bad = rows.filter(r => !r._ok);
-      $('#im_p').innerHTML = `<p class="note">${rows.length} سطر — <b class="${bad.length ? 'neg' : ''}">${bad.length} فيها مشكلة (اسم أو رقم أو منطقة مش معروفة) ورح تنتجاهل</b></p>`;
-      $('#fsave').disabled = !rows.some(r => r._ok);
-    } catch (x) { $('#ferr').textContent = K.arabicErr(x); }
+      const sheet = wb.Sheets[wb.SheetNames.find(n => nk(n) === nk('الطرود')) || wb.SheetNames[0]];
+      const data = window.XLSX.utils.sheet_to_json(sheet, {header: 1, raw: false, defval: ''});
+      const hdr = (data[0] || []).map(nk), map = {};
+      UP_COLS.forEach(([k, h, al]) => { const i = hdr.findIndex(x => x && [h, ...al].some(a => nk(a) === x)); if (i >= 0) map[k] = i; });
+      if (map.receiver_name == null || map.receiver_phone == null) {   // ملف قديم بدون عناوين معروفة: الترتيب الثابت
+        ['receiver_name', 'receiver_phone', 'city', 'area', 'address', 'cod_amount', 'items', 'last_note', 'ref_no'].forEach((k, i) => map[k] = i);
+      }
+      rows = data.slice(1).filter(r => r.some(c => String(c).trim())).map(r => rowFromSheet(r, map));
+      const bad = rows.filter(r => r.why);
+      $('#im_p').innerHTML = `<p class="note">${rows.length} طرد بالملف — <b class="${bad.length ? 'neg' : 'pos'}">${bad.length ? bad.length + ' فيها مشكلة ورح تنتجاهل' : 'كلهم سليمين ✓'}</b></p>` +
+        (bad.length ? `<div class="tw" style="max-height:200px;overflow:auto"><table><thead><tr><th>السطر</th><th>المستلم</th><th>المشكلة</th></tr></thead><tbody>${rows.map((r, i) => r.why ? `<tr><td>${i + 2}</td><td>${esc(r.row.receiver_name)}</td><td class="neg">${esc(r.why)}</td></tr>` : '').join('')}</tbody></table></div>` : '');
+      $('#fsave').disabled = !rows.some(r => !r.why); $('#fsave').textContent = `رفع ${rows.filter(r => !r.why).length} طرد`;
+    } catch (x) { $('#im_p').innerHTML = ''; $('#ferr').textContent = 'ما قدرت أقرأ الملف: ' + K.arabicErr(x); }
   };
-  $('#mform').oninput = null;
+  $('#mform').oninput = null; $('#mform').onchange = null;
   $('#mform').onsubmit = async e => {
     e.preventDefault(); $('#fsave').disabled = true;
-    const mid = staff ? N($('#im_m').value) : ST.dlvAcc?.merchant_id;
-    const ok = rows.filter(r => r._ok).map(({_ok, ...r}) => ({...r, merchant_id: mid, source: staff ? 'import' : 'merchant'}));
+    const mid = staff ? N($('#im_m').value) : ST.dlvAcc?.merchant_id, md = byId(D().merchants, mid);
+    const ok = rows.filter(r => !r.why).map(({row}) => ({...row, inspection: row.inspection || md?.default_inspection || 'view', merchant_id: mid, source: staff ? 'import' : 'merchant'}));
     try { for (let i = 0; i < ok.length; i += 200) await db.ins('dlv_parcels', ok.slice(i, i + 200)); closeM(true); toast(`انضاف ${ok.length} طرد`); rer(); }
     catch (x) { $('#ferr').textContent = K.arabicErr(x); $('#fsave').disabled = false; }
   };
   $('#modal').hidden = false;
 }
+A.dlTplDown = () => downloadTemplate();
 })();

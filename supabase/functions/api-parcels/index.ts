@@ -42,6 +42,8 @@ Deno.serve(async (req) => {
       items: it.items || null, qty: Number(it.qty) || 1, last_note: it.notes || null, ref_no: it.ref_no || null,
       service_type: ['normal', 'express', 'exchange'].includes(it.service_type) ? it.service_type : 'normal',
       status: 'review', source: 'api',
+      inspection: ['view', 'open', 'forbidden'].includes(it.inspection) ? it.inspection : (m.default_inspection || 'view'),
+      flags: (Array.isArray(it.flags) ? it.flags : []).filter((f: string) => ['fragile', 'perishable', 'liquid'].includes(f)),
     }).select('number,delivery_fee,status').single();
     results.push(error ? { ref_no: it.ref_no, error: error.message } : { ref_no: it.ref_no, ...data });
   }
