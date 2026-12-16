@@ -396,20 +396,55 @@ async function phoneCheck() {
     if (!$('#pf_name').value && s.name) $('#pf_name').value = s.name;
   } catch (e) { box.hidden = true; }
 }
-function quickParse(txt) {
-  const t = String(txt || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)); if (!t.trim()) return;
-  const set = (id, v) => { const el = $(id); if (el && v != null && v !== '') el.value = v; };
-  const phones = t.replace(/[\s-]/g, '').match(/(?:\+?962|0)7[789]\d{7}/g) || [];
-  if (phones[0]) set('#pf_ph', phones[0].replace(/^\+?962/, '0')); if (phones[1]) set('#pf_ph2', phones[1].replace(/^\+?962/, '0'));
-  const amt = t.match(/(?:المبلغ|السعر|التحصيل|الحساب|المجموع|مبلغ)\s*[:\-=]?\s*(\d+(?:\.\d+)?)/) || t.match(/(\d+(?:\.\d+)?)\s*(?:دينار|jd|jod|د\.أ|د\.ا)/i);
-  if (amt) set('#pf_cod', amt[1]);
-  const nm = t.match(/(?:الاسم|اسم)\s*[:\-]?\s*([^\n\d,،]+)/); if (nm) set('#pf_name', nm[1].trim());
-  const url = t.match(/https?:\/\/\S*(?:maps|goo\.gl)\S*/); if (url) set('#pf_loc', url[0]);
-  const z = D().zones.filter(z => z.active).sort((a, b) => b.area.length - a.area.length).find(z => t.includes(z.area)) || D().zones.find(z => z.active && t.includes(z.city));
-  if (z) { $('#dlZsel').value = z.id; }
-  const ad = t.match(/(?:العنوان|عنوان)\s*[:\-]?\s*([^\n]+)/); if (ad) set('#pf_addr', ad[1].trim());
-  $('#mform').dispatchEvent(new Event('input')); phoneCheck(); toast('تعبّت الحقول، راجعها قبل الحفظ');
+// قراءة رسالة طلب واتساب سطر بسطر: الاسم، الأرقام، المبلغ، العنوان والمنطقة، المحتوى والعدد
+function parseOrder(txt, zones) {
+  const ar = String(txt || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+  const o = {}, rest = [];
+  const nz = v => String(v).replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const zs = zones.filter(z => z.active !== false).map(z => ({z, k: nz(z.area)})).sort((a, b) => b.k.length - a.k.length);
+  const findZone = line => {
+    const t = nz(line);
+    const hits = zs.filter(x => x.z.area !== x.z.city && t.includes(x.k)).map(x => ({z: x.z, i: t.indexOf(x.k), l: x.k.length})).sort((a, b) => a.i - b.i || b.l - a.l);
+    return hits[0]?.z || zs.find(x => t.includes(nz(x.z.city)))?.z;
+  };
+  const urlM = ar.match(/https?:\/\/\S+/); if (urlM) o.location_url = urlM[0];
+  const phones = [];
+  for (let line of ar.split(/\n+/).map(x => x.trim()).filter(Boolean)) {
+    line = line.replace(/https?:\/\/\S+/, '').trim(); if (!line) continue;
+    const ph = line.replace(/[\s\-().]/g, '').match(/(?:\+?962|00962|0)?7[789]\d{7}/g);
+    if (ph) { ph.forEach(x => phones.push(x.replace(/^(\+|00)?962/, '0').replace(/^7/, '07'))); line = line.replace(/[+\d][\d\s\-().]{8,}\d/g, '').replace(/(رقم|الرقم|موبايل|الموبايل|هاتف|تلفون|جوال)\s*[:\-]?/g, '').trim(); if (!line) continue; }
+    if (!/[\p{L}\d]/u.test(line)) continue;
+    const lab = line.match(/^(الاسم|اسم الزبون|اسم المستلم|اسم|الإسم)\s*[:\-]?\s*(.+)$/);
+    if (lab) { o.receiver_name = lab[2].trim(); continue; }
+    const amt = line.match(/(\d+(?:\.\d+)?)\s*(?:دينار|دنانير|ليرة|jd|jod|د\.?\s?أ|د\.?\s?ا)/i) || line.match(/(?:المبلغ|السعر|التحصيل|الحساب|المجموع|الاجمالي|الإجمالي|مبلغ|سعر)\s*[:\-=]?\s*(\d+(?:\.\d+)?)/);
+    if (amt && o.cod_amount == null) { o.cod_amount = Number(amt[1]); continue; }
+    const adr = line.match(/^(?:عنواني|العنوان|عنوان|عنوانه|عنوانها|الموقع|ساكن|ساكنه|ساكنة)\s*(?:هو|في|ب|:|-)?\s*(.+)$/);
+    if (adr) { o.address = adr[1].replace(/^[:\-\s]+/, '').trim(); o.zone = findZone(o.address) || o.zone; continue; }
+    const z = findZone(line);
+    if (z && !o.address && line.split(/\s+/).length <= 8 && !/عدد|حبه|حبة|قطعه|قطعة/.test(line)) { o.address = line; o.zone = z; continue; }
+    rest.push(line);
+  }
+  if (!o.receiver_name) { const i = rest.findIndex(l => !/\d/.test(l) && l.split(/\s+/).length <= 4 && !/عدد|حبه|حبة|قطعه|قطعة|توصيل/.test(l)); if (i >= 0) o.receiver_name = rest.splice(i, 1)[0]; }
+  if (rest.length) {
+    o.items = rest.join(' + ').replace(/\s+/g, ' ').trim();
+    const q = rest.join(' ').match(/(?:عدد|العدد|كمية|الكمية)\s*[:\-]?\s*(\d+)|(\d+)\s*(?:حبات|حبه|حبة|قطع|قطعه|قطعة|علب|علبه|علبة)|[×x]\s*(\d+)/i);
+    if (q) o.qty = Number(q[1] || q[2] || q[3]);
+  }
+  if (phones[0]) o.receiver_phone = phones[0]; if (phones[1]) o.receiver_phone2 = phones[1];
+  return o;
 }
+function quickParse(txt) {
+  if (!String(txt || '').trim()) return;
+  const o = parseOrder(txt, D().zones);
+  const set = (id, v) => { const el = $(id); if (el && v != null && v !== '') el.value = v; };
+  set('#pf_name', o.receiver_name); set('#pf_ph', o.receiver_phone); set('#pf_ph2', o.receiver_phone2); set('#pf_cod', o.cod_amount);
+  set('#pf_addr', o.address); set('#pf_items', o.items); set('#pf_qty', o.qty); set('#pf_loc', o.location_url);
+  if (o.zone) { $('#dlZq').value = ''; $('#dlZsel').innerHTML = '<option value="">اختر المنطقة…</option>' + zoneOptions(o.zone.id); $('#dlZsel').value = o.zone.id; }
+  $('#mform').dispatchEvent(new Event('input')); phoneCheck();
+  const miss = [!o.receiver_name && 'الاسم', !o.receiver_phone && 'الرقم', o.cod_amount == null && 'المبلغ', !o.zone && 'المنطقة'].filter(Boolean);
+  toast(miss.length ? 'تعبّت الحقول. ما لقيت: ' + miss.join('، ') + ' — كمّلها بإيدك' : 'تعبّت كل الحقول، راجعها قبل الحفظ', !!miss.length);
+}
+K.dlvParseOrder = parseOrder;
 
 /* ================= تفاصيل الطرد ================= */
 async function parcelInfo(id) {
