@@ -88,3 +88,5 @@ tr.dl-tot td{background:var(--surface-2);font-weight:600}
   #dlPrint.a4 .lb{border:1px dashed #999;page-break-after:auto;break-after:auto;break-inside:avoid}
 }
 @media (max-width:700px){.dl-tc{grid-template-columns:1fr 1fr}.dl-bulk{top:0}}
+
+.lb-our{display:block;text-align:center;font-size:9pt;font-weight:600;margin-top:1mm}
