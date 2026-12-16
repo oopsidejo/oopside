@@ -122,6 +122,9 @@ create table if not exists dlv_partners (
   active         boolean default true
 );
 
+alter table dlv_partners add column if not exists kind text not null default 'generic';      -- generic | logestechs
+alter table dlv_partners add column if not exists addr_map jsonb not null default '{}'::jsonb;  -- «اسمنا» = «اسمهم» للمدن والمناطق
+
 -- ---------- قوالب تصدير Excel لشركات ثانية ----------
 -- columns: [{"h":"اسم المستلم","f":"receiver_name"}, {"h":"ثابت","v":"قيمة ثابتة"} ...]
 -- area_map: {"عمان - خلدا": "Khalda"}  (اختياري: أسماء المناطق عندهم)

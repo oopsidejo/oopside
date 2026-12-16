@@ -28,7 +28,7 @@ TEMPLATES['موظف توصيل'] = {dlv: 'edit'}; TPL_DESC['موظف توصيل'
 TEMPLATES['محاسب توصيل'] = {dlv: 'view'}; TPL_DESC['محاسب توصيل'] = 'فرع التوصيل عرض فقط: الطرود والكشوفات والتقارير';
 const EDIT_ACTS = ['dlBulkSt', 'dlBulkDrv', 'dlScan', 'dlMerch', 'dlPrices', 'dlDrv', 'dlZone', 'dlZones', 'dlTpl', 'dlTplDel', 'dlMkSt', 'dlStatus', 'dlPartnerSend'];
 EDIT_ACTS.forEach(a => ACT_SEC[a] = 'dlv');
-['dlLogin', 'dlPartner', 'dlSaveSet', 'dlDelSt'].forEach(a => ACT_SEC[a] = 'dlvadm');
+['dlLogin', 'dlPartner', 'dlPartnerTest', 'dlSaveSet', 'dlDelSt'].forEach(a => ACT_SEC[a] = 'dlvadm');
 K.liveIgnore.add('dlv_parcels'); K.liveIgnore.add('dlv_statements');
 ['dlvdash', 'dlvparcels', 'dlvmdash', 'dlvmparcels', 'dlvdrv', 'dlvstmt'].forEach(v => K.liveViews[v] = ['dlv_parcels', 'dlv_statements']);
 
@@ -740,9 +740,10 @@ V.dlvpartners = async () => {
   const ps = D().partners = await db.q('dlv_partners', {order: ['id', true]});
   const base = (window.SABER_CONFIG?.url || '') + '/functions/v1/partner-webhook';
   return head('ربط API بشركات توصيل', 'لما يكون عندك طرود لمنطقة ما بتغطيها: حددها من قائمة الطرود واضغط «إرسال لشركة (API)». الشركة بترجع تحدّث الحالة على رابط الـ Webhook.', '<button class="btn pri" data-act="dlPartner">+ شركة</button>') +
-    table([{h: 'الشركة', f: p => `<b>${esc(p.name)}</b>`}, {h: 'رابط الإرسال', f: p => `<small dir="ltr">${esc(p.push_url || '—')}</small>`, c: 'wrap'},
-      {h: 'رابط تحديث الحالات (أعطيه إلهم)', f: p => `<small dir="ltr" class="brk">${esc(`${base}?partner=${p.id}&secret=${p.webhook_secret}`)}</small>`, c: 'wrap'},
-      {h: 'الحالة', f: p => pill(p.active ? 'فعّالة' : 'موقوفة', p.active ? 'good' : '')}, {h: '', f: p => `<button class="btn sm" data-act="dlPartner" data-id="${p.id}">تعديل</button>`}], ps, 'ما في شركات مربوطة') +
+    table([{h: 'الشركة', f: p => `<b>${esc(p.name)}</b>`}, {h: 'رابط الإرسال', f: p => `<small dir="ltr">${esc(p.push_url || (p.kind === 'logestechs' ? 'apisv5.logestechs.com' : '—'))}</small>`, c: 'wrap'},
+      {h: 'رابط تحديث الحالات', f: p => p.kind === 'logestechs' ? '<small class="m">بينبعت لحاله مع كل طرد ✓</small>' : `<small dir="ltr" class="brk">${esc(`${base}?partner=${p.id}&secret=${p.webhook_secret}`)}</small>`, c: 'wrap'},
+      {h: 'النوع', f: p => p.kind === 'logestechs' ? pill('Logestechs', 'brand') : pill('عام')}, {h: 'الحالة', f: p => pill(p.active ? 'فعّالة' : 'موقوفة', p.active ? 'good' : '')},
+      {h: '', f: p => `<button class="btn sm" data-act="dlPartner" data-id="${p.id}">تعديل</button>${p.kind === 'logestechs' ? ` <button class="btn sm" data-act="dlPartnerTest" data-id="${p.id}">🔎 فحص الاتصال</button>` : ''}`}], ps, 'ما في شركات مربوطة') +
     '<p class="note">إذا الشركة ما عندها API، استخدم «تصدير Excel» بقالبها وارفع الملف على حسابك عندهم.</p>';
 };
 V.dlvset = async () => {
@@ -892,18 +893,36 @@ Object.assign(A, {
     await loadRefs(); toast(`انضاف ${n} منطقة`); rer(); }),
   dlPartner: id => {
     const p = id ? D().partners.find(x => String(x.id) === String(id)) : null;
-    const tpl = {reference: '{{number}}', customer_name: '{{receiver_name}}', customer_phone: '{{receiver_phone}}', city: '{{city}}', area: '{{area}}', address: '{{address}}', cod: '{{cod_amount}}', notes: '{{last_note}}'};
-    openForm(p ? 'تعديل ' + p.name : 'شركة توصيل شريكة', [{k: 'name', l: 'اسم الشركة', req: 1}, {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّالة'], ['false', 'موقوفة']]},
-      {k: 'push_url', l: 'رابط إنشاء الطرد عندهم (POST)', wide: 1}, {k: 'auth_header', l: 'اسم هيدر المفتاح', def: 'Authorization'}, {k: 'api_key', l: 'مفتاحهم (مثل Bearer xxx)'},
-      {k: 'body', l: 'قالب الحقول JSON (حسب توثيقهم)', t: 'textarea', rows: 7}, {k: 'map', l: 'تحويل حالاتهم لحالاتنا JSON', t: 'textarea', rows: 3,
-        hint: 'حالاتنا: ' + SK.map(k => k + ' = ' + sl(k)).join(' · ') + ' — المتغيرات: {{number}} {{receiver_name}} {{receiver_phone}} {{city}} {{area}} {{address}} {{cod_amount}} {{items}} {{last_note}} {{merchant_name}}'}],
-      {...(p || {}), active: String(p ? p.active : true), body: JSON.stringify(p?.body_template || tpl, null, 2), map: JSON.stringify(p?.status_map || {delivered: 'delivered', returned: 'rejected'}, null, 2)},
+    const tpl = {reference: '{{number}}', customer_name: '{{receiver_name}}', customer_phone: '{{receiver_phone}}', city: '{{city}}', area: '{{area}}', address: '{{address}}', cod: '{{cod_amount}}', notes: '{{notes}}'};
+    openForm(p ? 'تعديل ' + p.name : 'شركة توصيل شريكة', [{k: 'name', l: 'اسم الشركة', req: 1},
+      {k: 'kind', l: 'نوع الربط', t: 'select', opts: [['logestechs', 'Logestechs / Trax (ربط جاهز)'], ['generic', 'شركة ثانية (قالب حقول)']]},
+      {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّالة'], ['false', 'موقوفة']]},
+      {k: 'api_key', l: 'مفتاح الـ API تبعهم (X-API-Key)', wide: 1, hint: 'بتنسخه من حسابك عندهم وبتلصقه هون. ما بيشوفه غير المدير.'},
+      {k: 'push_url', l: 'الرابط (فاضي = الافتراضي)', wide: 1, hint: 'Logestechs: فاضي = https://apisv5.logestechs.com/api'},
+      {k: 'addr_map', l: 'أسماء المدن والمناطق عندهم (اختياري) — كل سطر «اسمنا = اسمهم»', t: 'textarea', rows: 4, ph: 'البلقاء = السلط\nعمان - الجيزة = الجيزة'},
+      {k: 'auth_header', l: 'اسم هيدر المفتاح (للشركات الثانية)', def: 'Authorization'},
+      {k: 'body', l: 'قالب الحقول JSON (للشركات الثانية)', t: 'textarea', rows: 5},
+      {k: 'map', l: 'تحويل حالاتهم لحالاتنا JSON (اختياري)', t: 'textarea', rows: 3,
+        hint: 'Logestechs: الحالات بتتحوّل لحالها (تم التسليم، مؤجل، راجع، ملغي…). حالاتنا: ' + SK.map(k => k + ' = ' + sl(k)).join(' · ')}],
+      {...(p || {}), kind: p?.kind || 'logestechs', active: String(p ? p.active : true), body: JSON.stringify(p?.body_template || tpl, null, 2), map: JSON.stringify(p?.status_map || {}, null, 2),
+        addr_map: Object.entries(p?.addr_map || {}).map(([a, b]) => a + ' = ' + b).join('\n')},
       async v => {
         let body, map; try { body = JSON.parse(v.body || '{}'); map = JSON.parse(v.map || '{}'); } catch (e) { return 'صيغة JSON غير صحيحة'; }
-        const row = {name: v.name, active: v.active === 'true', push_url: v.push_url || null, auth_header: v.auth_header || 'Authorization', api_key: v.api_key || null, body_template: body, status_map: map};
+        const addr = {}; String(v.addr_map || '').split('\n').forEach(l => { const [a, b] = l.split('='); if (a?.trim() && b?.trim()) addr[a.trim()] = b.trim(); });
+        if (v.kind === 'logestechs' && !v.api_key) return 'حط مفتاح الـ API';
+        const row = {name: v.name, kind: v.kind, active: v.active === 'true', push_url: v.push_url || null, auth_header: v.auth_header || 'Authorization', api_key: v.api_key || null, body_template: body, status_map: map, addr_map: addr};
         if (p) await db.upd('dlv_partners', {id: p.id}, row); else await db.ins('dlv_partners', row);
-        await loadRefs(); toast('انحفظ'); rer();
+        await loadRefs(); toast('انحفظ. اضغط «فحص الاتصال» لتتأكد إن المفتاح شغال'); rer();
       });
+  },
+  dlPartnerTest: async id => {
+    const r = await db.fn('partner-push', {partner_id: N(id), action: 'cities'});
+    const theirs = r.cities || [], names = new Set(theirs.flatMap(c => [c.ar, c.name, c.en].filter(Boolean).map(nzA)));
+    const p = D().partners.find(x => String(x.id) === String(id)), map = p?.addr_map || {};
+    const ours = cityList().map(c => ({c, to: map[c] || c})).map(x => ({...x, ok: names.has(nzA(x.to))}));
+    openInfo('✅ الاتصال شغال — المدن عندهم', `<p class="note">لقيت <b>${theirs.length}</b> مدينة معرّفة بحسابك عندهم. المحافظات اللي ما إلها اسم مطابق، اكتب اسمها عندهم بخانة «أسماء المدن والمناطق عندهم» بتعديل الشركة.</p>
+      ${table([{h: 'عنا', f: x => esc(x.c)}, {h: 'بينبعت لهم', f: x => esc(x.to)}, {h: '', f: x => x.ok ? pill('مطابق ✓', 'good') : pill('مش موجود عندهم', 'bad')}], ours)}
+      <h3 style="margin:12px 0 6px">أسماء المدن عندهم</h3><p class="note">${theirs.map(c => esc(c.ar || c.name) + (c.region ? ` <small class="m">(${esc(c.region)})</small>` : '')).join('، ') || '—'}</p>`);
   },
   dlPartnerSend: async () => {
     const ids = await selIds(), ps = D().partners.filter(p => p.active);
