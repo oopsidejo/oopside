@@ -77,6 +77,16 @@ const mName = id => byId(D().merchants, id)?.name || '—';
 const dName = id => id ? (byId(D().drivers, id)?.name || '—') : '—';
 const zObj = id => byId(D().zones, id);
 const isGov = z => z && z.area === z.city;
+const OTHER = 'مناطق أخرى';
+const needsAddr = z => z && (isGov(z) || z.area === OTHER);
+const nzA = v => String(v ?? '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ّ/g, '');
+// يدوّر على اسم منطقة جوا نص (العنوان مثلاً). أول منطقة بتظهر بالنص بتربح، ولو بالتساوي الأطول
+function zoneInText(text, city) {
+  const t = nzA(text), c = city ? nzA(city) : '';
+  const hits = D().zones.filter(z => z.active && !isGov(z) && z.area !== OTHER && (!c || nzA(z.city) === c)).map(z => ({z, k: nzA(z.area)}))
+    .filter(x => x.k.length > 2 && t.includes(x.k)).map(x => ({...x, i: t.indexOf(x.k)})).sort((a, b) => a.i - b.i || b.k.length - a.k.length);
+  return hits[0]?.z || null;
+}
 const zName = id => { const z = zObj(id); return !z ? '—' : isGov(z) ? z.city : `${z.city} - ${z.area}`; };
 const due = p => p.status === 'delivered' ? N(p.collected_amount ?? p.cod_amount) - N(p.delivery_fee) : p.status === 'rejected' ? -N(p.return_fee) : 0;
 const waLink = ph => 'https://wa.me/' + String(ph || '').replace(/\D/g, '').replace(/^0/, '962');
@@ -352,7 +362,7 @@ function parcelForm(p) {
     const m = staff ? $('#pf_m').value : mid, z = $('#dlZsel').value, cod = N($('#pf_cod').value);
     const manual = staff && $('#pf_fee').value !== '' ? N($('#pf_fee').value) : null;
     const fee = manual ?? (z ? calcFee(m, z) : null);
-    const gz = isGov(zObj(z)); $('#pf_addr').required = gz; $('#pf_addrL').textContent = gz ? `عنوان المستلم بالتفصيل * (داخل ${zObj(z).city})` : 'عنوان المستلم بالتفصيل';
+    const gz = needsAddr(zObj(z)); $('#pf_addr').required = gz; $('#pf_addrL').textContent = gz ? `عنوان المستلم بالتفصيل * (داخل ${zObj(z).city})` : 'عنوان المستلم بالتفصيل';
     $('#dlFee').innerHTML = fee == null ? 'اختار المنطقة لتشوف أجرة التوصيل' : `أجرة التوصيل <b>${jd(fee)}</b> · صافي التاجر عند التسليم <b>${jd(cod - fee)}</b>`;
   };
   $('#mform').oninput = feePrev; $('#mform').onchange = e => { if (isNew && e?.target?.id === 'pf_m') { const m = byId(D().merchants, e.target.value); if (m?.default_inspection) $('#pf_insp').value = m.default_inspection; } feePrev(); }; feePrev();
@@ -362,7 +372,7 @@ function parcelForm(p) {
     const ph = cleanPhone($('#pf_ph').value), ph2 = cleanPhone($('#pf_ph2').value);
     if (!PHONE_RE.test(ph)) return err('رقم الموبايل لازم يكون أردني مثل 0791234567');
     if (!$('#dlZsel').value) return err('اختار المنطقة');
-    if (isGov(zObj($('#dlZsel').value)) && !$('#pf_addr').value.trim()) return err('اكتب عنوان المستلم بالتفصيل (المنطقة والشارع) لأنه خارج عمان');
+    if (needsAddr(zObj($('#dlZsel').value)) && !$('#pf_addr').value.trim()) return err('اكتب عنوان المستلم بالتفصيل (المنطقة والشارع) لأنه خارج عمان');
     const row = {ref_no: $('#pf_ref').value.trim() || null, receiver_name: $('#pf_name').value.trim(), receiver_phone: ph.replace(/^\+?962/, '0'), receiver_phone2: ph2 || null,
       zone_id: N($('#dlZsel').value), address: $('#pf_addr').value.trim() || null, location_url: $('#pf_loc').value.trim() || null, cod_amount: N($('#pf_cod').value),
       service_type: $('#pf_srv').value, items: $('#pf_items').value.trim() || null, qty: Math.max(1, N($('#pf_qty').value)), notes: $('#pf_note').value.trim() || null,
@@ -969,17 +979,24 @@ async function downloadTemplate() {
 }
 function rowFromSheet(r, map) {
   const g = k => map[k] != null ? String(r[map[k]] ?? '').trim() : '';
-  const city = g('city'), area = g('area');
-  const z = D().zones.find(z => nk(z.area) === nk(area) && (!city || nk(z.city) === nk(city))) || (area ? D().zones.find(z => nk(z.area) === nk(area)) : null)
-    || D().zones.find(z => isGov(z) && (nk(z.city) === nk(city) || nk(z.city) === nk(area)));
+  if (!g('receiver_name') && !g('receiver_phone')) return null;           // سطر مجموع أو فاضي: بيتجاهله بهدوء
+  const city = g('city'), area = g('area'), addrIn = g('address');
+  const cityZ = D().zones.find(z => isGov(z) && nk(z.city) === nk(city));
+  let warn = '';
+  let z = (area && nk(area) !== nk(city) ? D().zones.find(z => nk(z.area) === nk(area) && (!city || nk(z.city) === nk(city))) || D().zones.find(z => !isGov(z) && nk(z.area) === nk(area)) : null)
+    || (nk(city) === nk('عمان') || !city ? zoneInText(area + ' ' + addrIn, 'عمان') : null)   // المنطقة مكتوبة جوا العنوان
+    || cityZ;
+  if (!z && nk(city || area) === nk('عمان')) { z = D().zones.find(z => z.city === 'عمان' && z.area === OTHER); if (z) warn = `ما لقيت المنطقة بعمان، انحط «${OTHER}» — عدّلها إذا بدك`; }
   const phone = cleanPhone(g('receiver_phone')).replace(/^(\+|00)?962/, '0').replace(/^7/, '07'), ph2 = cleanPhone(g('receiver_phone2')).replace(/^(\+|00)?962/, '0').replace(/^7/, '07');
-  const addr = [z && isGov(z) && area && nk(area) !== nk(z.city) ? area : '', g('address')].filter(Boolean).join('، ');
+  const addr = [z && isGov(z) && area && nk(area) !== nk(z.city) ? area : '', addrIn].filter(Boolean).join('، ');
   const flags = ['fragile', 'perishable', 'liquid'].filter(f => yes(g(f)));
-  const row = {receiver_name: g('receiver_name'), receiver_phone: phone, receiver_phone2: ph2 || null, zone_id: z?.id, address: addr || null,
+  const row = {receiver_name: g('receiver_name'), receiver_phone: phone, receiver_phone2: ph2 && PHONE_RE.test(ph2) ? ph2 : null, zone_id: z?.id, address: addr || null,
     cod_amount: N(String(g('cod_amount')).replace(/[^\d.]/g, '')), items: g('items') || null, qty: Math.max(1, N(g('qty')) || 1), notes: g('notes') || null, ref_no: g('ref_no') || null,
     location_url: g('location_url') || null, inspection: inspOf(g('inspection')) || undefined, flags, service_type: servOf(g('service'))};
-  const why = !row.receiver_name ? 'الاسم ناقص' : !PHONE_RE.test(phone) ? 'رقم غلط' : !z ? `منطقة مش معروفة «${city} ${area}»` : z && isGov(z) && !addr ? 'العنوان ناقص' : '';
-  return {row, why};
+  const digits = phone.replace(/\D/g, '');
+  const why = !row.receiver_name ? 'الاسم ناقص' : !PHONE_RE.test(phone) ? `رقم غلط «${g('receiver_phone')}»` + (digits.length && digits.length !== 10 ? ` (${digits.length} أرقام بدل 10)` : '')
+    : !z ? `منطقة مش معروفة «${[city, area].filter(Boolean).join(' - ')}»` : needsAddr(z) && !addr ? 'العنوان ناقص' : '';
+  return {row, why, warn};
 }
 function importForm() {
   const staff = R() === 'staff';
@@ -1002,10 +1019,10 @@ function importForm() {
       if (map.receiver_name == null || map.receiver_phone == null) {   // ملف قديم بدون عناوين معروفة: الترتيب الثابت
         ['receiver_name', 'receiver_phone', 'city', 'area', 'address', 'cod_amount', 'items', 'notes', 'ref_no'].forEach((k, i) => map[k] = i);
       }
-      rows = data.slice(1).filter(r => r.some(c => String(c).trim())).map(r => rowFromSheet(r, map));
-      const bad = rows.filter(r => r.why);
+      rows = data.slice(1).filter(r => r.some(c => String(c).trim())).map(r => rowFromSheet(r, map)).map((x, i) => x && {...x, line: i + 2}).filter(Boolean);
+      const bad = rows.filter(r => r.why), warns = rows.filter(r => !r.why && r.warn);
       $('#im_p').innerHTML = `<p class="note">${rows.length} طرد بالملف — <b class="${bad.length ? 'neg' : 'pos'}">${bad.length ? bad.length + ' فيها مشكلة ورح تنتجاهل' : 'كلهم سليمين ✓'}</b></p>` +
-        (bad.length ? `<div class="tw" style="max-height:200px;overflow:auto"><table><thead><tr><th>السطر</th><th>المستلم</th><th>المشكلة</th></tr></thead><tbody>${rows.map((r, i) => r.why ? `<tr><td>${i + 2}</td><td>${esc(r.row.receiver_name)}</td><td class="neg">${esc(r.why)}</td></tr>` : '').join('')}</tbody></table></div>` : '');
+        (bad.length || warns.length ? `<div class="tw" style="max-height:220px;overflow:auto"><table><thead><tr><th>السطر</th><th>المستلم</th><th>الملاحظة</th></tr></thead><tbody>${[...bad, ...warns].map(r => `<tr><td>${r.line}</td><td>${esc(r.row.receiver_name)}</td><td class="${r.why ? 'neg' : ''}">${esc(r.why || '⚠ ' + r.warn)}</td></tr>`).join('')}</tbody></table></div>` : '');
       $('#fsave').disabled = !rows.some(r => !r.why); $('#fsave').textContent = `رفع ${rows.filter(r => !r.why).length} طرد`;
     } catch (x) { $('#im_p').innerHTML = ''; $('#ferr').textContent = 'ما قدرت أقرأ الملف: ' + K.arabicErr(x); }
   };

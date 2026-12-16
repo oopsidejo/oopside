@@ -802,6 +802,9 @@ select 'عمان', a, 2.5 from (values
 ) v(a)
 on conflict (city, area) do nothing;
 
+-- عمان: «مناطق أخرى» لأي منطقة مش بالقائمة (العنوان بيصير إجباري)
+insert into dlv_zones (city, area, default_price) values ('عمان', 'مناطق أخرى', 2.5) on conflict (city, area) do nothing;
+
 -- المحافظات: سطر واحد لكل محافظة (المدينة = المنطقة)
 insert into dlv_zones (city, area, default_price)
 select g, g, p from (values ('الزرقاء', 3), ('البلقاء', 3), ('مادبا', 3), ('إربد', 3.5), ('جرش', 3.5), ('عجلون', 3.5), ('المفرق', 3.5), ('الكرك', 4), ('الطفيلة', 4), ('معان', 4), ('العقبة', 4)) v(g, p)
