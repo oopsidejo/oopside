@@ -97,3 +97,5 @@ tr.dl-tot td{background:var(--surface-2);font-weight:600}
 @media print{#dlPrint .lb:last-child{page-break-after:auto;break-after:auto}}
 /* الرول: البوليصة بالنص (5 مم من كل جهة) عشان ما تنقص من اليمين بالعربي */
 #dlPrint.roll .lb,#dlPrint.show.roll .lb{margin:0 auto!important}
+.dl-map{height:62vh;min-height:320px;padding:0;overflow:hidden;border-radius:12px;z-index:0}
+.dl-map .leaflet-popup-content{margin:10px 12px;font-size:13px;line-height:1.6}
