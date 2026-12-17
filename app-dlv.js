@@ -305,7 +305,7 @@ document.addEventListener('change', async e => {
     if (k === 'size') { st.size = N(t.value); st.page = 0; return rer(); }
     if (k === 'saved') { const v = (lsGet('dlv-saved-filters') || {})[t.value]; if (v) { st.f = {...emptyF(), ...v}; st.page = 0; rer(); } return; }
     if (k === 'bulkSt') { const v = t.value; t.value = ''; if (v) await changeStatus(await selIds(), v); return; }
-    if (k === 'bulkDrv') { const v = t.value; t.value = ''; if (!v) return; const ids = await selIds(); const n = await db.rpc('dlv_bulk', {ids, patch: {driver_id: v === 'none' ? '' : v, note: v === 'none' ? 'إلغاء تعيين المندوب' : 'تعيين المندوب ' + dName(v)}}); toast(`انعيّن ${n} طرد`); return rer(); }
+    if (k === 'bulkDrv') { const v = t.value; t.value = ''; if (!v) return; const ids = await selIds(); const n = await db.rpc('dlv_bulk', {ids, patch: {driver_id: v === 'none' ? '' : v, note: v === 'none' ? 'إلغاء تعيين المندوب' : 'تعيين المندوب ' + dName(v)}}); toast(`انعيّن ${n} طرد` + (ids.length > n ? ` — ${ids.length - n} مع شركة توصيل ما بينعيّنوا لمندوب` : ''), ids.length > n); return rer(); }
     if (k === 'zprice') { await db.upd('dlv_zones', {id: N(t.dataset.id)}, {default_price: N(t.value)}); const z = zObj(t.dataset.id); if (z) z.default_price = N(t.value); toast('انحفظ السعر'); return; }
     if (k === 'zact') { await db.upd('dlv_zones', {id: N(t.dataset.id)}, {active: t.checked}); const z = zObj(t.dataset.id); if (z) z.active = t.checked; return; }
     if (k === 'stParty') { SF.party = t.value; SF.picked = null; return rer(); }
@@ -337,7 +337,24 @@ async function changeStatus(ids, status) {
     toast(`${msg} ${n} طرد` + (skip ? ` — ${skip} ما انطبق عليهم (${status === 'returned' ? 'بس الراجع والملغي' : 'بس المسلّم والراجع والملغي بيتسكّر'})` : ''), !!skip);
     LS.sel.clear(); LS.allSel = false; return rer();
   }
-  const run = async (patch) => { const n = await db.rpc('dlv_bulk', {ids, patch: {status, ...patch}}); toast(`انحدّث ${n} طرد إلى «${sl(status)}»`); LS.sel.clear(); LS.allSel = false; rer(); };
+  const run = async (patch) => {
+    const n = await db.rpc('dlv_bulk', {ids, patch: {status, ...patch}}), skip = ids.length - n;
+    LS.sel.clear(); LS.allSel = false;
+    if (!skip) { toast(`انحدّث ${n} طرد إلى «${sl(status)}»`); return rer(); }
+    // الباقي طرود مع شركة توصيل: حالتها بتتحدث منهم. التغيير بالقوة للمدير بس وبموافقة صريحة
+    const locked = (await parcelsByIds(ids)).filter(p => p.partner_id && p.status !== status);
+    toast(`انحدّث ${n} طرد — ${skip} طرد مع شركة توصيل ما تغيّروا`, true); rer();
+    if (!locked.length || !isAdmin()) return;
+    openForm(`⚠ تغيير حالة ${locked.length} طرد مع شركة توصيل`, [
+      {k: 'i', l: '', t: 'info', html: `<p class="note">هدول الطرود مع شركة التوصيل، وحالتهم بتتحدث منهم تلقائياً: <b>${locked.slice(0, 20).map(p => p.number).join('، ')}${locked.length > 20 ? '…' : ''}</b><br>
+        إذا غيّرتها لـ «${esc(sl(status))}» بإيدك، ممكن تتعارض مع حالتها عند الشركة وتنحسب غلط بالكشوفات. التغيير بينسجّل باسمك مع السبب.</p>`},
+      {k: 'reason', l: 'سبب التغيير اليدوي *', wide: 1, req: 1},
+      {k: 'ok', l: 'للتأكيد اكتب كلمة: أوافق', wide: 1, req: 1}], null, async v => {
+        if (String(v.ok).trim() !== 'أوافق') return 'لازم تكتب «أوافق» بالزبط';
+        const m = await db.rpc('dlv_force_status', {ids: locked.map(p => p.id), p_status: status, reason: v.reason});
+        toast(`انغيّرت ${m} طرد بالقوة إلى «${sl(status)}»`, true); rer();
+      }, 'غيّرها رغم هيك');
+  };
   if (REASONS[status]) {
     return openForm(sl(status) + ` (${ids.length} طرد)`, [{k: 'reason', l: 'السبب', t: 'select', opts: REASONS[status], wide: 1}, {k: 'note', l: 'ملاحظة إضافية', wide: 1},
       ...(status === 'postponed' ? [{k: 'date', l: 'مؤجل لتاريخ', t: 'date', def: addDays(today(), 1)}] : [])], null,
@@ -755,8 +772,8 @@ V.dlvdrv = async () => {
   const cash = uns.filter(p => p.status === 'delivered').reduce((s, p) => s + N(p.collected_amount ?? p.cod_amount), 0), comm = uns.reduce((s, p) => s + N(p.driver_commission), 0);
   const list = (drvTab === 'todo' ? todo : drvTab === 'done' ? done : uns).slice().sort((a, b) => (a.status === 'postponed') - (b.status === 'postponed') || zName(a.zone_id).localeCompare(zName(b.zone_id), 'ar'));
   return `<div class="dl-drv-sum"><div><span>معك كاش</span><b>${jd(cash)}</b></div><div><span>عمولتك</span><b>${jd(comm)}</b></div><div><span>للتسليم</span><b>${todo.length}</b></div></div>
-    <div class="chips"><button class="chip ${drvTab === 'todo' ? 'on' : ''}" data-act="dlDrvTab" data-id="todo">مهامي (${todo.length})</button><button class="chip ${drvTab === 'done' ? 'on' : ''}" data-act="dlDrvTab" data-id="done">اليوم (${done.length})</button><button class="chip ${drvTab === 'cash' ? 'on' : ''}" data-act="dlDrvTab" data-id="cash">غير مسوّى (${uns.length})</button></div>
-    <div class="dl-drv">${list.map(p => `<div class="dl-dc st-${p.status}">
+    <div class="chips"><button class="chip ${drvTab === 'todo' ? 'on' : ''}" data-act="dlDrvTab" data-id="todo">مهامي (${todo.length})</button><button class="chip ${drvTab === 'done' ? 'on' : ''}" data-act="dlDrvTab" data-id="done">اليوم (${done.length})</button><button class="chip ${drvTab === 'cash' ? 'on' : ''}" data-act="dlDrvTab" data-id="cash">غير مسوّى (${uns.length})</button><button class="chip ${drvTab === 'map' ? 'on' : ''}" data-act="dlDrvTab" data-id="map">🗺 الخريطة</button></div>
+    ${drvTab === 'map' ? (setTimeout(() => drawDrvMap(todo).catch(e => toast(e.message, true)), 30), `<div id="dlMap" class="dl-map card"></div><p class="note" id="dlMapNote">بيحمّل الخريطة…</p>`) : `<div class="dl-drv">${list.map(p => `<div class="dl-dc st-${p.status}">
       <div class="row" style="justify-content:space-between"><b>#${p.number}</b>${sp(p.status)}</div>
       <div class="dl-dn">${esc(p.receiver_name)}</div><div class="row">${handling(p, true)}</div><div class="dl-dz">📍 ${esc(zName(p.zone_id))}</div>${p.address ? `<div class="m">${esc(p.address)}</div>` : ''}
       ${p.notes ? `<div class="dl-dnote">📝 ${esc(p.notes)}</div>` : ''}
@@ -766,8 +783,58 @@ V.dlvdrv = async () => {
         <a class="btn" href="${p.location_url ? esc(p.location_url) : 'https://www.google.com/maps/search/' + encodeURIComponent(zName(p.zone_id) + ' ' + (p.address || ''))}" target="_blank" rel="noopener">🗺 الخريطة</a></div>
       ${drvTab === 'todo' ? `<div class="dl-da big">${p.status === 'printed' ? `<button class="btn pri" data-act="dlDrvAct" data-id="${p.id}" data-st="out">🚚 استلمته، بلّش التوصيل</button>`
         : `<button class="btn pri" data-act="dlDrvAct" data-id="${p.id}" data-st="delivered">✅ تم التسليم</button><button class="btn" data-act="dlDrvAct" data-id="${p.id}" data-st="postponed">⏸ تأجيل</button><button class="btn dng" data-act="dlDrvAct" data-id="${p.id}" data-st="rejected">↩ رفض</button>`}</div>` : ''}
-    </div>`).join('') || '<div class="empty card">ما في طرود هون 👌</div>'}</div>`;
+    </div>`).join('') || '<div class="empty card">ما في طرود هون 👌</div>'}</div>`}`;
 };
+
+/* ===== خريطة طرود المندوب (تقريبية) =====
+   الموقع: من رابط الموقع إذا فيه إحداثيات، وإلا نص المنطقة (بنجيبها مرة وحدة من OpenStreetMap وبنحفظها) */
+function coordsFromUrl(u) {
+  const m = String(u || '').match(/(?:@|q=|ll=|query=|destination=|!3d)(-?\d{1,2}\.\d+)(?:,|!4d)\s*(-?\d{1,3}\.\d+)/) || String(u || '').match(/^\s*(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})\s*$/);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+const geoWait = ms => new Promise(r => setTimeout(r, ms));
+async function zoneCoords(z) {
+  if (!z) return null;
+  if (z.lat != null) return [z.lat, z.lng];
+  const q = (z.area === z.city ? z.city : `${z.area}, ${z.city}`) + ', الأردن';
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=jo&accept-language=ar&q=' + encodeURIComponent(q)).then(r => r.json());
+    if (!r[0]) return null;
+    z.lat = Number(r[0].lat); z.lng = Number(r[0].lon);
+    db.rpc('dlv_zone_geo', {zid: z.id, plat: z.lat, plng: z.lng}).catch(() => {});
+    return [z.lat, z.lng];
+  } catch { return null; }
+}
+async function drawDrvMap(list) {
+  const box = $('#dlMap'), note = $('#dlMapNote'); if (!box) return;
+  if (!window.L) {
+    const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+    if (!$('#lfCss')) { const l = document.createElement('link'); l.id = 'lfCss'; l.rel = 'stylesheet'; l.href = CDN + 'leaflet.min.css'; document.head.appendChild(l); }
+    await loadScript(CDN + 'leaflet.min.js').catch(() => { throw new Error('ما قدرت أحمّل الخريطة، تأكد من الإنترنت'); });
+  }
+  const map = L.map(box, {zoomControl: true}).setView([31.95, 35.91], 11);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '© OpenStreetMap'}).addTo(map);
+  if (!list.length) { note.textContent = 'ما في طرود للتسليم 👌'; return; }
+  const pts = [], perZone = {}; let approx = 0, miss = 0, asked = 0;
+  for (const p of list) {
+    let c = coordsFromUrl(p.location_url), exact = !!c;
+    if (!c) {
+      const z = zObj(p.zone_id);
+      if (z && z.lat == null) { if (asked++) await geoWait(1100); }   // OpenStreetMap: طلب وحدة بالثانية
+      c = await zoneCoords(z);
+      if (c) { const k = perZone[p.zone_id] = (perZone[p.zone_id] || 0) + 1; const a = k * 2.4; c = [c[0] + Math.sin(a) * 0.0025 * Math.sqrt(k), c[1] + Math.cos(a) * 0.0025 * Math.sqrt(k)]; approx++; }
+    }
+    if (!c) { miss++; continue; }
+    if (!$('#dlMap')) return;   // المستخدم طلع من الصفحة
+    const nav = p.location_url && exact ? p.location_url : `https://www.google.com/maps/dir/?api=1&destination=${c[0]},${c[1]}`;
+    L.circleMarker(c, {radius: 9, weight: 2, color: '#fff', fillColor: p.status === 'postponed' ? '#b7791f' : exact ? '#1a7f37' : '#8a3a14', fillOpacity: .95}).addTo(map)
+      .bindPopup(`<div dir="rtl" style="font-family:inherit;min-width:170px"><b>#${p.number} — ${esc(p.receiver_name)}</b><br>📍 ${esc(zName(p.zone_id))}${p.address ? '<br><small>' + esc(p.address) + '</small>' : ''}<br><b>${jd(p.cod_amount)}</b> ${sl(p.status)}${exact ? '' : '<br><small>📌 موقع تقريبي حسب المنطقة</small>'}<br>
+        <a href="tel:${esc(p.receiver_phone)}">📞 اتصال</a> · <a href="${esc(nav)}" target="_blank" rel="noopener">🧭 خذني لهون</a></div>`);
+    pts.push(c);
+  }
+  if (pts.length) map.fitBounds(pts, {padding: [30, 30], maxZoom: 14});
+  note.innerHTML = `${pts.length} طرد على الخريطة. <span style="color:#1a7f37">●</span> موقع دقيق (من رابط الموقع) · <span style="color:#8a3a14">●</span> تقريبي حسب المنطقة · <span style="color:#b7791f">●</span> مؤجل` + (miss ? ` — ${miss} ما لقيتلهم مكان` : '');
+}
 
 /* ================= التجار ================= */
 V.dlvmerch = async () => {
@@ -954,8 +1021,16 @@ Object.assign(A, {
       {k: 'pw', l: 'كلمة السر (6 أحرف على الأقل)', req: 1}, {k: 'i', l: '', t: 'info', html: kind === 'merchant' ? 'التاجر بيشوف طروده وكشوفاته بس، وبيضيف طرود جديدة. ما بيقدر يشوف أي تاجر ثاني.' : 'المندوب بيشوف الطرود المعيّنة إله بس، وبيغيّر حالتها من موبايله. ما بيقدر يغيّر أي سعر.'}], null,
       async v => {
         if (v.pw.length < 6) return 'كلمة السر لازم 6 أحرف على الأقل';
-        const uid = await db.createUser(v.email.toLowerCase(), v.pw, v.name);
-        await db.rpc('dlv_link_account', {uid, p_kind: kind, ref, p_name: v.name});
+        let linked = false;
+        try {
+          const uid = await db.createUser(v.email.toLowerCase(), v.pw, v.name);
+          await db.rpc('dlv_link_account', {uid, p_kind: kind, ref, p_name: v.name});
+        } catch (e) {
+          // الإيميل مسجّل قبل (مثلاً انعمل من صفحة المستخدمين): بنربطه هو بدل ما نعمل حساب جديد
+          if (!/registered|exists|already|مسجل|موجود|مستخدم/i.test(e.message || '')) throw e;
+          await db.rpc('dlv_link_by_email', {p_email: v.email, p_kind: kind, ref, p_name: v.name}); linked = true;
+        }
+        if (linked) { toast('الإيميل كان مسجّل قبل، فربطته بهالحساب. كلمة السر ضلت القديمة'); return rer(); }
         copyText(`رابط الدخول: ${location.href.split(/[?#]/)[0]}\nالإيميل: ${v.email}\nكلمة السر: ${v.pw}`);
         toast('انعمل الحساب وانسخت بيانات الدخول. ابعتها إله'); rer();
       }, 'إنشاء الحساب');
