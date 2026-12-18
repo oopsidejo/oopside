@@ -330,7 +330,8 @@ async function vPages() {
         ${!p.assigned ? '<br><small class="m">من إعدادات البزنس ← مستخدمو النظام ← تعيين أصول ← هالصفحة ← تحكم كامل. وبعدين مزامنة.</small>' : ''}
         ${p.linked ? `<div class="row" style="margin-top:6px"><label class="switch" style="margin:0"><input type="checkbox" data-pg="${p.id}" data-k="enabled" ${b?.enabled ? 'checked' : ''}> البوت شغّال</label>
           <label class="switch" style="margin:0"><input type="checkbox" data-pg="${p.id}" data-k="auto_confirm" ${b?.auto_confirm ? 'checked' : ''}> تأكيد تلقائي</label>
-          <button class="btn sm" data-act="pageCfg" data-id="${p.id}" data-name="${esc(p.name)}">تعليمات ومنتجات الصفحة</button></div>` : ''}</div>
+          <button class="btn sm" data-act="pageCfg" data-id="${p.id}" data-name="${esc(p.name)}">تعليمات ومنتجات الصفحة</button>
+          ${p.ig ? `<button class="btn sm" data-act="linkIg">📷 ربط إنستا مباشر</button>` : ''}</div>` : ''}</div>
         ${p.assigned && !p.linked ? `<button class="btn sm pri" data-act="linkPage" data-id="${p.id}">ربط</button>` : ''}</div>`;
     }).join('') || '<div class="empty card">ما في صفحات</div>'}</div>`;
 }
@@ -504,6 +505,13 @@ const A = {
   imgDel: (_, el) => el.closest('.imgT').remove(),
   // الصفحات
   syncPages: async (_, el) => { el.disabled = true; el.textContent = '🔄 بيجيب الصفحات…'; try { pagesCache = await fn({action: 'pages'}); toast(`لقى ${pagesCache.pages.length} صفحة`); render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; el.textContent = '🔄 مزامنة كل الصفحات'; } },
+  linkIg: async (_, el) => {
+    const tok = prompt('الصق توكن الإنستا (بيبلّش بـ IG) من: تطبيق Saber ← Instagram ← API setup with Instagram login ← Generate token');
+    if (!tok) return;
+    el.disabled = true;
+    try { const r = await fn({action: 'link_ig', token: tok.trim()}); toast(`انربط @${r.username}${r.page ? ' مع ' + r.page : ''}` + (r.subscribed ? ' ✅' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed); }
+    catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; }
+  },
   linkPage: async (id, el) => { el.disabled = true; try { const r = await fn({action: 'link_page', id}); toast(`انربطت ${r.name}` + (r.subscribed ? '' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed); pagesCache = await fn({action: 'pages'}); S.pages = (await sb.from('bot_pages').select('*').order('name')).data || []; render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; } },
   pageCfg: (id, el) => {
     const p = S.pages.find(x => x.page_id === id) || {products: [], notes: ''};
