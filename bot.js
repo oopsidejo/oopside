@@ -371,7 +371,7 @@ async function vSettings() {
 
     <div class="sec card"><h2>الطلبات</h2>
       <label>متى الطلب بيعتبر مؤكد<select name="order_flow"><option value="direct" ${s.order_flow !== 'ask' ? 'selected' : ''}>أول ما يبعت المنتج والرقم والعنوان (بدون سؤال)</option><option value="ask" ${s.order_flow === 'ask' ? 'selected' : ''}>بعد ما البوت يبعت ملخص والزبون يحكي «تمام»</option></select></label>
-      <label>رسالة تأكيد الطلب للزبون<textarea name="order_reply" rows="5">${esc(s.order_reply)}</textarea><span class="hint">{items} المنتجات والأسعار، {fee} التوصيل، {total} المجموع، {no} رقم الطلب، {name} الاسم. الأرقام بيحطها النظام، مش البوت.</span></label></div>
+      <label>رسالة تأكيد الطلب للزبون<textarea name="order_reply" rows="5">${esc(s.order_reply)}</textarea><span class="hint">{items} المنتجات والأسعار، {phone} الرقم، {address} العنوان، {name} الاسم، {fee} التوصيل، {total} المجموع، {no} رقم الطلب. كل هدول بيعبّيهم النظام، مش البوت.</span></label></div>
     <div class="sec card"><h2>التذكير لما الزبون ما يرد</h2>
       <label class="switch"><input type="checkbox" name="followup_on" ${s.followup_on ? 'checked' : ''}> شغّال</label>
       <div class="grid2"><label>بعد قديش من آخر رد للبوت (دقائق)<input name="followup_after_min" type="number" min="10" value="${N(s.followup_after_min) || 60}"></label>
