@@ -289,7 +289,11 @@ async function vLearn() {
     ${l.active ? '' : `<button class="btn sm ok" data-act="lesOk" data-id="${l.id}">✓ اعتمد</button>`}<button class="btn sm" data-act="lesEdit" data-id="${l.id}">تعديل</button><button class="btn sm dng" data-act="lesDel" data-id="${l.id}">✕</button></div>`;
   return `<div class="cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
     <div>
-      <div class="head"><h1>الدروس</h1><span class="sp"></span><button class="btn sm" data-act="lesNew">+ درس</button><button class="btn sm pri" data-act="learnAuto">🎓 تعلّم من محادثات البنات</button></div>
+      <div class="head"><h1>الدروس</h1><span class="sp"></span><button class="btn sm" data-act="lesNew">+ درس</button><button class="btn sm" data-act="learnAuto">🎓 دروس من آخر أسبوع</button></div>
+      <div class="card" style="margin-bottom:12px"><b>📚 التعلّم الكبير</b><p class="m" style="margin:4px 0 8px">بيقرأ آخر المحادثات اللي ردّت فيها البنات، وبيطلّع الأسئلة المتكررة لكل منتج مع أحسن جواب، ودروس بالأسلوب. إنت بتراجع وبتعتمد.</p>
+        <div class="row"><select id="lfPage" style="width:auto"><option value="">كل الصفحات</option>${S.pages.map(p => `<option value="${esc(p.page_id)}">${esc(p.name || p.page_id)}</option>`).join('')}</select>
+        <select id="lfN" style="width:auto"><option value="100">آخر 100 محادثة</option><option value="300" selected>آخر 300 محادثة</option><option value="500">آخر 500 محادثة</option></select>
+        <button class="btn sm pri" data-act="learnFaq">ابدأ</button></div><div id="lfProg" class="m" style="margin-top:6px"></div></div>
       <p class="m" style="margin-top:0">البوت بيلتزم بهالدروس بكل رد. التصحيحات من المراجعة ومن زر 🎓 بالمحادثات بتوصل هون وبتستنى موافقتك.</p>
       ${pend.length ? `<div class="sec"><h2>بتستنى موافقتك (${pend.length})</h2><div class="list">${pend.map(lrow).join('')}</div></div>` : ''}
       <div class="sec"><h2>شغّالة (${act.length})</h2><div class="list">${act.map(lrow).join('') || '<div class="empty card">ما في دروس لسا</div>'}</div></div>
@@ -454,6 +458,35 @@ const A = {
         async f => { const rows = r.lessons.map((_, i) => val(f, 'l' + i) ? {text: val(f, 't' + i), source: 'auto', active: true, created_by: S.me.name} : null).filter(Boolean);
           if (rows.length) { const {error} = await sb.from('bot_lessons').insert(rows); if (error) throw error; } toast(`انضاف ${rows.length} درس`); render(); }, 'اعتمد المحدد');
     } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = '🎓 تعلّم من محادثات البنات'; }
+  },
+  learnFaq: async (_, el) => {
+    const pid = $('#lfPage').value, total = N($('#lfN').value), step = 50, prog = $('#lfProg');
+    el.disabled = true; let faq = [], lessons = [], cost = 0, read = 0;
+    try {
+      for (let off = 0; off < total; off += step) {
+        prog.textContent = `بيقرأ المحادثات ${off + 1}–${Math.min(off + step, total)} من ${total}… (لا تسكّر الصفحة)`;
+        const r = await fn({action: 'learn_faq', page_id: pid, offset: off, limit: step});
+        faq.push(...(r.faq || [])); lessons.push(...(r.lessons || [])); cost += N(r.cost); read += N(r.n);
+        if (r.done) break;
+      }
+      if (!read) { prog.textContent = 'ما لقيت محادثات فيها ردود من البنات.'; return; }
+      prog.textContent = `قرأ ${read} محادثة. بيدمج النتائج…`;
+      const m = await fn({action: 'learn_merge', faq, lessons}); cost += N(m.cost);
+      prog.textContent = `خلص: ${read} محادثة، التكلفة $${cost.toFixed(2)}. راجع واعتمد 👇`;
+      const prods = (m.products || []).filter(x => S.products.some(p => p.name === x.product) && String(x.faq || '').trim());
+      modal(`📚 نتيجة التعلّم من ${read} محادثة`, `<p class="m" style="margin-top:0">كل منتج: النص الجديد للأسئلة المتكررة (بيستبدل القديم). عدّل أي إشي قبل ما تعتمد. التكلفة $${cost.toFixed(2)}.</p>
+        ${prods.map((x, i) => `<div class="card" style="margin-bottom:8px"><label class="switch" style="margin:0 0 6px"><input type="checkbox" name="u${i}" checked> <b>${esc(x.product)}</b></label><textarea name="f${i}" rows="6">${esc(x.faq)}</textarea></div>`).join('') || '<p class="m">ما طلع أسئلة لمنتجات القائمة.</p>'}
+        ${m.general ? `<div class="card" style="margin-bottom:8px"><label class="switch" style="margin:0 0 6px"><input type="checkbox" name="ug" checked> <b>أسئلة عامة (بتنضاف كدرس)</b></label><textarea name="fg" rows="5">${esc(m.general)}</textarea></div>` : ''}
+        ${(m.lessons || []).length ? `<div style="font-weight:600;margin:8px 0 4px">دروس بالأسلوب</div>` + m.lessons.map((t, i) => `<label class="switch" style="align-items:flex-start;font-weight:400"><input type="checkbox" name="l${i}" checked> <textarea name="t${i}" rows="2">${esc(t)}</textarea></label>`).join('') : ''}`,
+        async f => {
+          let n = 0;
+          for (let i = 0; i < prods.length; i++) if (val(f, 'u' + i)) { const p = S.products.find(x => x.name === prods[i].product); const {error} = await sb.from('bot_products').update({faq: val(f, 'f' + i), updated_at: new Date().toISOString()}).eq('id', p.id); if (error) throw error; n++; }
+          const rows = (m.lessons || []).map((_, i) => val(f, 'l' + i) ? {text: val(f, 't' + i), source: 'auto', active: true, created_by: S.me.name} : null).filter(Boolean);
+          if (m.general && val(f, 'ug')) rows.push({text: 'أسئلة عامة وأجوبتها:\n' + val(f, 'fg'), source: 'auto', active: true, created_by: S.me.name});
+          if (rows.length) { const {error} = await sb.from('bot_lessons').insert(rows); if (error) throw error; }
+          toast(`انحفظت أسئلة ${n} منتج و${rows.length} درس`); render();
+        }, 'اعتمد المحدد');
+    } catch (e) { toast(errMsg(e), true); prog.textContent = 'وقف: ' + errMsg(e); } finally { el.disabled = false; }
   },
   chatReset: () => { S.chat = []; $('#tmsgs').innerHTML = chatHtml(); },
   imgDel: (_, el) => el.closest('.imgT').remove(),
