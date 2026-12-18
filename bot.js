@@ -405,6 +405,8 @@ async function vSettings() {
         <label>جروب الموظفات (تنبيه لما البوت يحوّل زبون)<select id="waGroup2"><option value="">بدون</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_handoff_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
         <label>جروب الأسئلة (البوت بيسأل والبنات بيردّوا Reply)<select id="waGroup3"><option value="">نفس جروب الموظفات</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_questions_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
         <label>إذا ما حدا جاوب السؤال، حوّل لموظفة بعد (دقائق)<input type="number" id="askWait" min="2" max="120" value="${s.ask_wait_min ?? 10}"></label>
+        <label>الأرقام المسموح إلها تعلّم البوت وتنزّل منتجات من الجروب<input id="waAdmins" dir="ltr" placeholder="0790000000, 0780000000" value="${esc(s.wa_admins || '')}"><span class="hint">فاضي = أي حدا بجروب الأسئلة</span></label>
+        <label>المنتجات والتعليمات الجديدة من الجروب بتنزل على صفحة<select id="waProdPage"><option value="">كل الصفحات</option>${(S.pages || []).filter(p => p.enabled).map(p => `<option value="${esc(p.page_id)}" ${p.page_id === s.wa_products_page ? 'selected' : ''}>${esc(p.name || p.page_id)}</option>`).join('')}</select></label>
         <button class="btn sm pri" data-act="saveGroup">حفظ الجروبات</button>` : `<p class="m">${s.wa_group_name ? 'الجروب: ' + esc(s.wa_group_name) : 'بعد ما البرنامج يتصل، الجروبات بتطلع هون.'}</p>`}
       ${S.me.admin ? `<div style="margin-top:12px"><button class="btn sm" data-act="bridgeTok">🔑 رمز البرنامج</button> <a class="btn sm" href="wa-bridge.zip" download>⬇ تنزيل البرنامج</a></div>` : ''}
     </div>`;
@@ -527,7 +529,7 @@ const A = {
   },
   // الإعدادات
   saveGroup: async () => { const g = $('#waGroup').value, g2 = $('#waGroup2')?.value || '', g3 = $('#waGroup3')?.value || '', nm = id => S.wa.groups.find(x => x.id === id)?.name || null;
-    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: nm(g), wa_handoff_group_id: g2 || null, wa_handoff_group_name: nm(g2), wa_questions_group_id: g3 || null, wa_questions_group_name: nm(g3), ask_wait_min: Math.max(2, Math.min(120, +($('#askWait')?.value || 10)))}).eq('id', 1);
+    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: nm(g), wa_handoff_group_id: g2 || null, wa_handoff_group_name: nm(g2), wa_questions_group_id: g3 || null, wa_questions_group_name: nm(g3), ask_wait_min: Math.max(2, Math.min(120, +($('#askWait')?.value || 10))), wa_admins: ($('#waAdmins')?.value || '').trim(), wa_products_page: $('#waProdPage')?.value || null}).eq('id', 1);
     if (error) return toast(error.message, true); toast('انحفظت الجروبات'); },
   bridgeTok: async () => { const t = await rpc('bot_bridge_token', {renew: false});
     modal('🔑 رمز برنامج الواتساب', `<p class="m" style="margin-top:0">حطه بملف <b>config.json</b> تبع البرنامج. لا تعطيه لحدا.</p><input readonly value="${esc(t)}" dir="ltr" onclick="this.select()"><div class="row" style="margin-top:10px"><button type="button" class="btn sm" data-act="copyTok">نسخ</button><button type="button" class="btn sm dng" data-act="renewTok">رمز جديد (القديم بيوقف)</button></div>`); },
