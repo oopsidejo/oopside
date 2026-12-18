@@ -369,6 +369,9 @@ async function vSettings() {
         <label>سعر الإدخال $/مليون توكن<input name="price_in" type="number" step="0.01" value="${N(s.price_in)}"></label>
         <label>سعر الإخراج $/مليون توكن<input name="price_out" type="number" step="0.01" value="${N(s.price_out)}"><span class="hint">بس عشان حساب التكلفة بالشاشة</span></label></div></div>
 
+    <div class="sec card"><h2>الطلبات</h2>
+      <label>متى الطلب بيعتبر مؤكد<select name="order_flow"><option value="direct" ${s.order_flow !== 'ask' ? 'selected' : ''}>أول ما يبعت المنتج والرقم والعنوان (بدون سؤال)</option><option value="ask" ${s.order_flow === 'ask' ? 'selected' : ''}>بعد ما البوت يبعت ملخص والزبون يحكي «تمام»</option></select></label>
+      <label>رسالة تأكيد الطلب للزبون<textarea name="order_reply" rows="5">${esc(s.order_reply)}</textarea><span class="hint">{items} المنتجات والأسعار، {fee} التوصيل، {total} المجموع، {no} رقم الطلب، {name} الاسم. الأرقام بيحطها النظام، مش البوت.</span></label></div>
     <div class="sec card"><h2>التوصيل والتأكيد</h2>
       <label>أسعار التوصيل (كل سطر: المدينة = السعر)<textarea name="fees" rows="6" dir="rtl">${esc(fees)}</textarea></label>
       <label class="switch"><input type="checkbox" name="confirm_notify" ${s.confirm_notify ? 'checked' : ''}> ابعت رسالة للزبون لما الطلب يتأكد من المراجعة</label>
@@ -417,7 +420,7 @@ const A = {
   ordNo: id => modal('رفض الطلب', `<label>السبب<select name="why">${['الزبون لغى', 'رقم غلط / ما بيرد', 'طلب مكرر', 'طلب وهمي', 'خارج التغطية', 'سبب ثاني'].map(x => `<option>${x}</option>`).join('')}</select></label><label>ملاحظة<input name="note"></label>`,
     async f => { await rpc('bot_order_reject', {oid: N(id), why: [val(f, 'why'), val(f, 'note')].filter(Boolean).join(' — ')}); toast('انرفض'); await loadStats(); render(true); }, 'رفض'),
   ordEdit: async id => { const o = await getOrder(id); orderForm(o, 'تعديل الطلب #' + o.no, async d => { await rpc('bot_order_edit', {oid: N(id), d}); toast('انحفظ التعديل'); render(true); }); },
-  newOrder: () => orderForm(null, 'طلب يدوي', async d => { await rpc('bot_order_manual', {d}); toast('انضاف الطلب، أكّده من «بانتظار المراجعة»'); S.ordF = 'review'; await loadStats(); render(); }),
+  newOrder: () => orderForm(null, 'طلب يدوي', async d => { await rpc('bot_order_manual', {d}); toast('انضاف الطلب وتأكد' + (S.set.wa_group_id ? '، وبينبعت عالجروب' : '')); S.ordF = 'confirmed'; await loadStats(); render(); }),
   cvOrder: id => { const c = $('#dbody')._conv || {}; orderForm({customer: c.customer, phone: c.phone, items: [{product: '', qty: 1, price: 0}], delivery_fee: 0}, 'طلب يدوي', async d => { await rpc('bot_order_manual', {d: {...d, conv_id: id, page_id: c.page_id}}); toast('انضاف الطلب'); loadStats().then(drawTop); }); },
   irAdd: () => { $('#irs').insertAdjacentHTML('beforeend', window._rowTpl({product: '', qty: 1, price: 0})); },
   irDel: (id, el) => { el.closest('.ir').remove(); $('#mform').dispatchEvent(new Event('input')); },
@@ -513,6 +516,7 @@ document.addEventListener('submit', async e => {
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
       provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       delivery_fees: fees, confirm_notify: val(f, 'confirm_notify'), confirm_msg: val(f, 'confirm_msg'),
       fn_url: String(CFG.url || '').replace(/\/$/, '') + '/functions/v1/bot-agent', updated_at: new Date().toISOString()};
     try {
