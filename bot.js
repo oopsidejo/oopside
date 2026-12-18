@@ -146,6 +146,7 @@ function orderCard(o) {
     <div class="acts">
       ${o.status === 'review' ? `<button class="btn sm ok" data-act="ordOk" data-id="${o.id}">✅ تأكيد</button><button class="btn sm" data-act="ordEdit" data-id="${o.id}">✏ تعديل</button><button class="btn sm dng" data-act="ordNo" data-id="${o.id}">✕ رفض</button>` : ''}
       ${o.status === 'confirmed' && o.wa_status !== 'pending' ? `<button class="btn sm" data-act="ordWa" data-id="${o.id}">📤 ${o.wa_status === 'sent' ? 'إعادة إرسال' : 'إرسال'} للجروب</button>` : ''}
+      ${o.status === 'confirmed' ? `<button class="btn sm dng" data-act="ordCancel" data-id="${o.id}">✕ إلغاء الطلب</button>` : ''}
       <button class="btn sm" data-act="ordCopy" data-id="${o.id}">📋 نسخ</button>
       ${o.conv_id ? `<button class="btn sm" data-act="openConv" data-id="${o.conv_id}">💬 المحادثة</button>` : ''}
     </div></div>`;
@@ -437,6 +438,8 @@ const A = {
   },
   ordNo: id => modal('رفض الطلب', `<label>السبب<select name="why">${['الزبون لغى', 'رقم غلط / ما بيرد', 'طلب مكرر', 'طلب وهمي', 'خارج التغطية', 'سبب ثاني'].map(x => `<option>${x}</option>`).join('')}</select></label><label>ملاحظة<input name="note"></label>`,
     async f => { await rpc('bot_order_reject', {oid: N(id), why: [val(f, 'why'), val(f, 'note')].filter(Boolean).join(' — ')}); toast('انرفض'); await loadStats(); render(true); }, 'رفض'),
+  ordCancel: id => modal('إلغاء طلب مؤكد', `<p class="m" style="margin-top:0">الطلب بينتقل لـ«مرفوضة». إذا كان انبعت عالجروب، بينبعت للجروب إنه انلغى.</p><label>السبب<select name="why">${['الزبون لغى', 'طلب تجريبي', 'رقم غلط / ما بيرد', 'طلب مكرر', 'طلب وهمي', 'خارج التغطية', 'سبب ثاني'].map(x => `<option>${x}</option>`).join('')}</select></label><label>ملاحظة<input name="note"></label>`,
+    async f => { await rpc('bot_order_cancel', {oid: N(id), why: [val(f, 'why'), val(f, 'note')].filter(Boolean).join(' — ')}); toast('انلغى الطلب'); await loadStats(); render(true); }, 'إلغاء الطلب'),
   ordEdit: async id => { const o = await getOrder(id); orderForm(o, 'تعديل الطلب #' + o.no, async d => { await rpc('bot_order_edit', {oid: N(id), d}); toast('انحفظ التعديل'); render(true); }); },
   newOrder: () => orderForm(null, 'طلب يدوي', async d => { await rpc('bot_order_manual', {d}); toast('انضاف الطلب وتأكد' + (S.set.wa_group_id ? '، وبينبعت عالجروب' : '')); S.ordF = 'confirmed'; await loadStats(); render(); }),
   cvOrder: id => { const c = $('#dbody')._conv || {}; orderForm({customer: c.customer, phone: c.phone, items: [{product: '', qty: 1, price: 0}], delivery_fee: 0}, 'طلب يدوي', async d => { await rpc('bot_order_manual', {d: {...d, conv_id: id, page_id: c.page_id}}); toast('انضاف الطلب'); loadStats().then(drawTop); }); },
