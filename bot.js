@@ -202,7 +202,7 @@ async function vConvs() {
 async function openConv(id) {
   const d = $('#drawer'), b = $('#dbody');
   d.hidden = false; b.innerHTML = '<div class="empty"><div class="spin"></div></div>';
-  const [msgs, convs] = await Promise.all([rpc('bot_conv_msgs', {cid: id}), rpc('bot_convs', {q: '', lim: 200})]);
+  const [msgs, convs] = await Promise.all([rpc('bot_conv_msgs', {cid: id}), rpc('bot_convs', {q: '', lim: 1, cid: id})]);
   const c = convs.find(x => x.id === id) || {};
   const paused = c.bot_handoff || (c.bot_paused_until && Date.parse(c.bot_paused_until) > Date.now());
   b.innerHTML = `<div class="dtop"><div class="row"><b>${esc(c.customer || 'زبون')}</b><small class="m">${esc(c.page_name || '')}</small><span style="flex:1"></span><button class="btn sm" data-act="dclose">✕</button></div>
