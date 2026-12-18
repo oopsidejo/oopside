@@ -1,0 +1,500 @@
+/* بوت المبيعات — صفحة منفصلة وبسيطة
+   الطلبات، المحادثات، المنتجات، التعلّم، الصفحات، الإعدادات */
+(() => {
+'use strict';
+const CFG = window.SABER_CONFIG || {};
+const sb = window.supabase.createClient(CFG.url, CFG.key);
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const N = v => Number(v) || 0;
+const jd = v => (Math.round(N(v) * 100) / 100) + ' د.أ';
+const pill = (t, c = '') => `<span class="pill ${c}">${t}</span>`;
+const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? 'هلأ' : m < 60 ? `قبل ${m} د` : m < 1440 ? `قبل ${Math.round(m / 60)} س` : new Date(t).toLocaleDateString('ar-JO', {day: 'numeric', month: 'short'}); };
+const tm = t => t ? new Date(t).toLocaleString('ar-JO', {hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short'}) : '';
+const waLink = p => 'https://wa.me/962' + String(p || '').replace(/\D/g, '').replace(/^0/, '');
+
+let toastT;
+function toast(m, bad) { const t = $('#toast'); t.textContent = m; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, bad ? 5000 : 2800); }
+const errMsg = e => String(e?.message || e || 'صار خطأ');
+
+async function rpc(fn, args = {}) { const {data, error} = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; }
+async function fn(body) {
+  const {data, error} = await sb.functions.invoke('bot-agent', {body});
+  if (error) {
+    let m = error.message;
+    try { const j = await error.context.json(); m = j.error || m; } catch { /* */ }
+    if (/Failed to send|not found|404/i.test(m)) m = 'دالة bot-agent مش منشورة على Supabase لسا';
+    throw new Error(m);
+  }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+
+/* ================= الحالة ================= */
+const S = {me: null, tab: 'orders', set: {}, pages: [], products: [], ordF: 'review', ordQ: '', convQ: '', stats: {}, chat: [], wa: {}};
+const can = () => S.me?.perm === 'edit';
+
+/* ================= نوافذ ================= */
+function modal(title, html, onSubmit, okText = 'حفظ') {
+  $('#mtitle').textContent = title;
+  $('#mbody').innerHTML = `<form id="mform">${html}${onSubmit ? `<div class="row" style="margin-top:10px"><button class="btn pri" id="msave">${okText}</button><button type="button" class="btn" data-act="mclose">إلغاء</button></div>` : ''}</form>`;
+  $('#modal').hidden = false;
+  const f = $('#mform');
+  f.onsubmit = async e => {
+    e.preventDefault(); if (!onSubmit) return;
+    const b = $('#msave'); b.disabled = true;
+    try { const r = await onSubmit(f); if (r !== false) closeModal(); } catch (er) { toast(errMsg(er), true); } finally { b.disabled = false; }
+  };
+  setTimeout(() => f.querySelector('input,textarea,select')?.focus(), 30);
+}
+const closeModal = () => { $('#modal').hidden = true; $('#mbody').innerHTML = ''; };
+const val = (f, n) => f.elements[n]?.type === 'checkbox' ? f.elements[n].checked : (f.elements[n]?.value ?? '').trim();
+
+/* ================= الدخول ================= */
+async function boot() {
+  const {data: {session}} = await sb.auth.getSession();
+  $('#boot').hidden = true;
+  if (!session) { $('#login').hidden = false; return; }
+  try { S.me = await rpc('bot_me'); } catch (e) { S.me = null; }
+  if (!S.me?.perm) {
+    $('#login').hidden = false;
+    $('#lerr').textContent = 'حسابك ما إله صلاحية على البوت. المدير بيعطيك صلاحية «bot» من صفحة المستخدمين.'; $('#lerr').hidden = false;
+    return;
+  }
+  $('#login').hidden = true; $('#app').hidden = false; $('#meName').textContent = S.me.name || '';
+  if (!can() && S.tab !== 'convs') S.tab = 'orders';
+  await loadBase(); render();
+  sb.channel('bot-orders').on('postgres_changes', {event: 'INSERT', schema: 'public', table: 'bot_orders'}, p => {
+    beep(); toast(`🛒 طلب جديد #${p.new.no} — ${p.new.customer || ''}`);
+    if (S.tab === 'orders') render(); else loadStats().then(drawTop);
+  }).subscribe();
+  setInterval(() => { if (document.visibilityState === 'visible') loadStats().then(() => { drawTop(); if (S.tab === 'orders' && $('#modal').hidden && $('#drawer').hidden) render(true); }); }, 30000);
+}
+$('#lform').onsubmit = async e => {
+  e.preventDefault(); $('#lerr').hidden = true; $('#lbtn').disabled = true;
+  const {error} = await sb.auth.signInWithPassword({email: $('#lemail').value.trim().toLowerCase(), password: $('#lpass').value});
+  $('#lbtn').disabled = false;
+  if (error) { $('#lerr').textContent = /Invalid/i.test(error.message) ? 'الإيميل أو كلمة السر غلط' : error.message; $('#lerr').hidden = false; return; }
+  boot();
+};
+function beep() { try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.value = .15; o.start(); o.stop(a.currentTime + .25); } catch { /* */ } }
+
+async function loadBase() {
+  const [set, pages, prods] = await Promise.all([
+    sb.from('bot_settings').select('*').eq('id', 1).maybeSingle().then(r => r.data || {}),
+    sb.from('bot_pages').select('*').order('name').then(r => r.data || []),
+    sb.from('bot_products').select('*').order('sort').order('name').then(r => r.data || [])]);
+  Object.assign(S, {set, pages, products: prods});
+  await loadStats();
+}
+async function loadStats() { try { S.stats = await rpc('bot_stats'); } catch { S.stats = {}; } }
+
+/* ================= الهيكل ================= */
+const TABS = () => [['orders', 'الطلبات', N(S.stats.review)], ['convs', 'المحادثات'], ...(can() ? [['products', 'المنتجات'], ['learn', 'التعلّم والتجربة', N(S.stats.lessons_pending)], ['pages', 'الصفحات'], ['settings', 'الإعدادات']] : [])];
+function drawTop() {
+  const on = S.set.enabled, wa = S.stats.wa?.status;
+  $('#topStatus').innerHTML = (can() ? `<button class="pill ${on ? 'on' : 'off'}" data-act="toggleBot" title="اضغط للتغيير">${on ? '● البوت شغّال' : '● البوت موقف'}</button>` : `<span class="pill ${on ? 'on' : 'off'}">${on ? '● البوت شغّال' : '● البوت موقف'}</span>`) +
+    `<span class="pill ${wa === 'online' ? 'on' : ''}">واتساب: ${wa === 'online' ? 'متصل' : wa === 'qr' ? 'بستنى المسح' : 'مش متصل'}</span>`;
+  $('#tabs').innerHTML = TABS().map(([k, t, b]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${t}${b ? `<span class="badge">${b}</span>` : ''}</button>`).join('');
+}
+async function render(quiet) {
+  drawTop();
+  const v = $('#view');
+  if (!quiet) v.innerHTML = '<div class="empty"><div class="spin"></div></div>';
+  try { v.innerHTML = await ({orders: vOrders, convs: vConvs, products: vProducts, learn: vLearn, pages: vPages, settings: vSettings}[S.tab] || vOrders)(); }
+  catch (e) { v.innerHTML = `<div class="card err">${esc(errMsg(e))}</div>`; }
+  afterRender();
+}
+let afterFns = [];
+function afterRender() { const f = afterFns; afterFns = []; f.forEach(x => x()); }
+
+/* ================= الطلبات ================= */
+const OST = {review: ['بانتظار المراجعة', 'warn'], confirmed: ['مؤكد', 'good'], rejected: ['مرفوض', 'bad']};
+const WST = {pending: ['📤 بيستنى الواتساب', 'info'], sent: ['✅ انبعت للجروب', 'good'], failed: ['⚠ فشل الإرسال للجروب', 'bad']};
+async function vOrders() {
+  let q = sb.from('bot_orders').select('*').order('id', {ascending: false}).limit(150);
+  if (S.ordF !== 'all') q = q.eq('status', S.ordF);
+  if (S.ordQ) q = q.or(`customer.ilike.%${S.ordQ}%,phone.ilike.%${S.ordQ}%,no.eq.${N(S.ordQ) || 0}`);
+  const {data: list, error} = await q; if (error) throw error;
+  const st = S.stats;
+  return `<div class="kpis">
+      <div class="kpi"><small>بانتظار المراجعة</small><b>${N(st.review)}</b></div>
+      <div class="kpi"><small>طلبات اليوم</small><b>${N(st.today_orders)}</b></div>
+      <div class="kpi"><small>مبيعات اليوم</small><b>${jd(st.today_total)}</b></div>
+      <div class="kpi"><small>ردود البوت اليوم</small><b>${N(st.today_replies)}</b></div>
+      <div class="kpi"><small>حوّل لموظفة اليوم</small><b>${N(st.today_handoffs)}</b></div>
+      ${can() ? `<div class="kpi"><small>تكلفة اليوم</small><b>$${N(st.today_cost).toFixed(2)}</b></div>` : ''}</div>
+    ${N(st.wa_failed) ? `<div class="card" style="margin-bottom:10px;border-color:#f3c6c1">⚠ في ${st.wa_failed} طلب ما انبعت لجروب الواتساب. افتح «مؤكدة» واضغط «إعادة إرسال».</div>` : ''}
+    <div class="head"><div class="chips" style="margin:0">${[['review', 'بانتظار المراجعة'], ['confirmed', 'مؤكدة'], ['rejected', 'مرفوضة'], ['all', 'الكل']].map(([k, t]) => `<button class="chip ${S.ordF === k ? 'on' : ''}" data-act="ordF" data-id="${k}">${t}</button>`).join('')}</div>
+      <span class="sp"></span><input id="ordQ" placeholder="بحث بالاسم أو الرقم" value="${esc(S.ordQ)}" style="width:200px"><button class="btn sm" data-act="newOrder">+ طلب يدوي</button></div>
+    <div class="orders">${(list || []).map(orderCard).join('') || '<div class="empty card">ما في طلبات هون 👌</div>'}</div>`;
+}
+function orderCard(o) {
+  const [stt, stc] = OST[o.status] || [o.status, ''];
+  const w = WST[o.wa_status];
+  return `<div class="ord ${o.status}">
+    <div class="t"><span class="no">#${o.no}</span>${pill(stt, stc)}${w ? pill(w[0], w[1]) : ''}${o.by_bot ? pill('🤖 البوت') : pill('✍ يدوي')}${o.edited ? pill('✏ معدّل') : ''}
+      <small class="m">${esc(o.page_id ? pageName(o.page_id) : '')} · ${tm(o.created_at)}</small><span class="total">${jd(o.total)}</span></div>
+    <div class="t"><span class="who">${esc(o.customer || '—')}</span><a href="tel:${esc(o.phone)}" dir="ltr">${esc(o.phone || '')}</a>${o.phone ? `<a href="${waLink(o.phone)}" target="_blank" rel="noopener" class="m">واتساب</a>` : ''}${o.phone2 ? `<span dir="ltr" class="m">${esc(o.phone2)}</span>` : ''}</div>
+    <div>📍 ${esc([o.city, o.address].filter(Boolean).join('، ') || '—')}</div>
+    <ul>${(o.items || []).map(i => `<li>${esc(i.product)} × ${N(i.qty)} = <b>${jd(i.price)}</b></li>`).join('')}<li class="m">التوصيل: ${jd(o.delivery_fee)}</li></ul>
+    ${o.notes ? `<div>📝 ${esc(o.notes)}</div>` : ''}
+    ${o.reject_reason ? `<div class="err">سبب الرفض: ${esc(o.reject_reason)}</div>` : ''}${o.wa_error ? `<div class="err"><small>${esc(o.wa_error)}</small></div>` : ''}
+    <div class="acts">
+      ${o.status === 'review' ? `<button class="btn sm ok" data-act="ordOk" data-id="${o.id}">✅ تأكيد</button><button class="btn sm" data-act="ordEdit" data-id="${o.id}">✏ تعديل</button><button class="btn sm dng" data-act="ordNo" data-id="${o.id}">✕ رفض</button>` : ''}
+      ${o.status === 'confirmed' && o.wa_status !== 'pending' ? `<button class="btn sm" data-act="ordWa" data-id="${o.id}">📤 ${o.wa_status === 'sent' ? 'إعادة إرسال' : 'إرسال'} للجروب</button>` : ''}
+      <button class="btn sm" data-act="ordCopy" data-id="${o.id}">📋 نسخ</button>
+      ${o.conv_id ? `<button class="btn sm" data-act="openConv" data-id="${o.conv_id}">💬 المحادثة</button>` : ''}
+    </div></div>`;
+}
+const pageName = id => S.pages.find(p => p.page_id === id)?.name || '';
+const orderText = o => [`🛒 طلب #${o.no}`, `👤 ${o.customer || ''}`, `📞 ${o.phone || ''}${o.phone2 ? ' / ' + o.phone2 : ''}`, `📍 ${[o.city, o.address].filter(Boolean).join('، ')}`,
+  ...(o.items || []).map(i => `📦 ${i.product} × ${i.qty} = ${i.price} د.أ`), `🚚 التوصيل: ${o.delivery_fee} د.أ`, `💰 المجموع: ${o.total} د.أ`, o.notes ? `📝 ${o.notes}` : ''].filter(Boolean).join('\n');
+const getOrder = async id => { const {data, error} = await sb.from('bot_orders').select('*').eq('id', id).single(); if (error) throw error; return data; };
+
+const cities = () => Object.keys(S.set.delivery_fees || {});
+function orderForm(o, title, save) {
+  o = o || {items: [{product: '', qty: 1, price: 0}], delivery_fee: 0};
+  const prodOpts = sel => `<option value="">اختر…</option>` + S.products.map(p => `<option value="${esc(p.name)}" data-price="${N(p.price)}" ${p.name === sel ? 'selected' : ''}>${esc(p.name)} (${jd(p.price)})</option>`).join('') + (sel && !S.products.some(p => p.name === sel) ? `<option selected>${esc(sel)}</option>` : '');
+  const row = i => `<div class="ir"><select name="ip">${prodOpts(i.product)}</select><input name="iq" type="number" min="1" value="${N(i.qty) || 1}" aria-label="الكمية"><input name="ipr" type="number" step="0.01" value="${N(i.price)}" aria-label="السعر"><button type="button" class="btn sm dng" data-act="irDel">✕</button></div>`;
+  modal(title, `<div class="grid2">
+      <label>الاسم<input name="customer" value="${esc(o.customer)}" required></label>
+      <label>الموبايل<input name="phone" value="${esc(o.phone)}" required dir="ltr" inputmode="tel"></label>
+      <label>موبايل ثاني<input name="phone2" value="${esc(o.phone2)}" dir="ltr" inputmode="tel"></label>
+      <label>المدينة<input name="city" value="${esc(o.city)}" list="cityList" required></label></div>
+    <datalist id="cityList">${cities().map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <label>العنوان<input name="address" value="${esc(o.address)}"></label>
+    <div style="font-weight:600;font-size:13.5px;margin-bottom:4px">المنتجات <small class="m">(المنتج · الكمية · سعر البند)</small></div>
+    <div class="itemsEd" id="irs">${(o.items || []).map(row).join('')}</div>
+    <button type="button" class="btn sm" data-act="irAdd" style="margin-bottom:10px">+ منتج</button>
+    <div class="grid2"><label>التوصيل<input name="delivery_fee" type="number" step="0.01" value="${N(o.delivery_fee)}"></label>
+      <label>المجموع<input id="oTot" readonly value="${N(o.total)}"></label></div>
+    <label>ملاحظات<input name="notes" value="${esc(o.notes)}"></label>`, async f => {
+      const items = $$('#irs .ir').map(r => ({product: r.querySelector('[name=ip]').value, qty: N(r.querySelector('[name=iq]').value) || 1, price: N(r.querySelector('[name=ipr]').value)})).filter(i => i.product);
+      if (!items.length) { toast('ضيف منتج واحد على الأقل', true); return false; }
+      await save({customer: val(f, 'customer'), phone: val(f, 'phone'), phone2: val(f, 'phone2'), city: val(f, 'city'), address: val(f, 'address'), notes: val(f, 'notes'), delivery_fee: N(val(f, 'delivery_fee')), items});
+    });
+  const recalc = () => { const g = $$('#irs .ir').reduce((s, r) => s + N(r.querySelector('[name=ipr]').value), 0); $('#oTot').value = g + N($('[name=delivery_fee]').value); };
+  $('#mform').addEventListener('input', e => {
+    const r = e.target.closest('.ir');
+    if (r && (e.target.name === 'ip' || e.target.name === 'iq')) { const p = S.products.find(x => x.name === r.querySelector('[name=ip]').value); if (p) r.querySelector('[name=ipr]').value = N(p.price) * (N(r.querySelector('[name=iq]').value) || 1); }
+    if (e.target.name === 'city') { const fee = (S.set.delivery_fees || {})[e.target.value]; if (fee != null) $('[name=delivery_fee]').value = fee; }
+    recalc();
+  });
+  $('#mform').addEventListener('change', () => $('#mform').dispatchEvent(new Event('input')));
+  window._rowTpl = row;
+  recalc();
+}
+
+/* ================= المحادثات ================= */
+async function vConvs() {
+  const list = await rpc('bot_convs', {q: S.convQ, lim: 80});
+  const st = c => c.bot_handoff ? pill('🙋 محوّلة لموظفة', 'warn') : c.bot_paused_until && Date.parse(c.bot_paused_until) > Date.now()
+    ? pill(Date.parse(c.bot_paused_until) - Date.now() > 864e5 * 30 ? '⏸ موقف' : '⏸ موقف لحد ' + new Date(c.bot_paused_until).toLocaleTimeString('ar-JO', {hour: '2-digit', minute: '2-digit'}), 'info') : pill('🤖 البوت شغّال', 'good');
+  return `<div class="head"><h1>المحادثات</h1><span class="m">آخر 7 أيام، على الصفحات اللي البوت شغّال عليها</span><span class="sp"></span><input id="convQ" placeholder="بحث" value="${esc(S.convQ)}" style="width:180px"></div>
+    <div class="convs">${list.map(c => `<div class="conv" data-act="openConv" data-id="${c.id}">
+      <div class="c1"><div><b>${esc(c.customer || 'زبون')}</b> <small class="m">${esc(c.channel || '')} · ${esc(c.page_name || '')}</small></div><div class="m">${esc(c.last_text || '')}</div></div>
+      <div style="text-align:left">${st(c)}${c.order_no ? '<br>' + pill('🛒 #' + c.order_no, 'info') : ''}<br><small class="m">${ago(c.last_at)}</small></div></div>`).join('') || '<div class="empty card">ما في محادثات لسا. تأكد إنه البوت شغّال على صفحة من «الصفحات».</div>'}</div>`;
+}
+async function openConv(id) {
+  const d = $('#drawer'), b = $('#dbody');
+  d.hidden = false; b.innerHTML = '<div class="empty"><div class="spin"></div></div>';
+  const [msgs, convs] = await Promise.all([rpc('bot_conv_msgs', {cid: id}), rpc('bot_convs', {q: '', lim: 200})]);
+  const c = convs.find(x => x.id === id) || {};
+  const paused = c.bot_handoff || (c.bot_paused_until && Date.parse(c.bot_paused_until) > Date.now());
+  b.innerHTML = `<div class="dtop"><div class="row"><b>${esc(c.customer || 'زبون')}</b><small class="m">${esc(c.page_name || '')}</small><span style="flex:1"></span><button class="btn sm" data-act="dclose">✕</button></div>
+      <div class="row">${paused ? `<button class="btn sm ok" data-act="cvPause" data-id="${id}" data-m="0">▶ رجّع البوت</button>` : `<button class="btn sm" data-act="cvPause" data-id="${id}" data-m="60">⏸ وقف ساعة</button><button class="btn sm" data-act="cvPause" data-id="${id}" data-m="-1">⏸ وقف لهالزبون</button>`}
+        <button class="btn sm" data-act="cvOrder" data-id="${id}">🛒 طلب يدوي</button></div>
+      ${c.bot_handoff ? '<small class="m">البوت حوّلها لموظفة ووقف. ردّوا عليه من صندوق الرسائل، وبعدين رجّعوا البوت إذا بدكم.</small>' : ''}</div>
+    <div class="msgs" id="cmsgs">${msgs.map(m => {
+      const cls = m.dir === 'in' ? 'in' : m.dir === 'note' ? 'note' : m.by === 'البوت' ? 'bot' : 'hum';
+      return `<div class="bub ${cls}">${cls === 'bot' ? `<button class="teach" title="علّم البوت الرد الصح" data-act="teach" data-id="${m.id}">🎓</button>` : ''}${esc(m.text)}<small>${cls === 'bot' ? '🤖 البوت · ' : cls === 'hum' ? esc(m.by || 'موظفة') + ' · ' : ''}${tm(m.at)}</small></div>`;
+    }).join('') || '<div class="empty">ما في رسائل</div>'}</div>`;
+  b._msgs = msgs; b._conv = c;
+  const box = $('#cmsgs'); box.scrollTop = box.scrollHeight;
+}
+function teach(msgId) {
+  const msgs = $('#dbody')._msgs || [], i = msgs.findIndex(m => String(m.id) === String(msgId)), m = msgs[i];
+  const q = [...msgs.slice(0, i)].reverse().find(x => x.dir === 'in');
+  modal('🎓 علّم البوت', `<p class="m" style="margin-top:0">اكتب شو كان لازم يرد. هاد الدرس بيستخدمه البوت بكل المحادثات الجاية${can() ? '' : ' (بعد موافقة المدير)'}.</p>
+    <label>الزبون حكى<textarea name="q" rows="2">${esc(q?.text || '')}</textarea></label>
+    <label>البوت ردّ<textarea rows="2" disabled>${esc(m?.text || '')}</textarea></label>
+    <label>الرد الصح<textarea name="a" rows="3" required></textarea></label>`, async f => {
+    await rpc('bot_lesson_suggest', {txt: `لما الزبون يحكي مثل: «${val(f, 'q')}» — الرد الصح: «${val(f, 'a')}»`, pid: $('#dbody')._conv?.page_id || null});
+    toast(can() ? 'انحفظ الدرس، والبوت رح يستخدمه' : 'انبعت للمدير يوافق عليه'); loadStats().then(drawTop);
+  });
+}
+
+/* ================= المنتجات ================= */
+async function vProducts() {
+  S.products = (await sb.from('bot_products').select('*').order('sort').order('name')).data || [];
+  return `<div class="head"><h1>المنتجات</h1><span class="m">البوت ما بيحكي غير اللي مكتوب هون. أي سعر أو معلومة مش هون، بيحوّل لموظفة.</span><span class="sp"></span><button class="btn pri" data-act="prod">+ منتج</button></div>
+    <div class="list">${S.products.map(p => `<div class="item"><div class="c1"><b>${esc(p.name)}</b> ${p.available ? '' : pill('خلص', 'bad')}
+      <div><b>${jd(p.price)}</b>${p.old_price ? ` <s class="m">${jd(p.old_price)}</s>` : ''}${p.offers ? ` · <span class="m">عروض: ${esc(p.offers)}</span>` : ''}</div>
+      <small class="m">${esc((p.info || '').slice(0, 140))}${(p.info || '').length > 140 ? '…' : ''}</small>
+      ${p.info && p.faq ? '' : `<br><small class="err">${!p.info ? 'ناقص: المعلومات. ' : ''}${!p.faq ? 'ناقص: الأسئلة المتكررة.' : ''}</small>`}</div>
+      <button class="btn sm" data-act="prod" data-id="${p.id}">تعديل</button></div>`).join('') || '<div class="empty card">ضيف منتجاتك (الـ20 صنف). كل ما كتبت معلومات وأسئلة أكثر، البوت بيرد أحسن.</div>'}</div>`;
+}
+function prodForm(id) {
+  const p = S.products.find(x => x.id === id) || {available: true, sort: S.products.length};
+  modal(p.id ? 'تعديل ' + p.name : 'منتج جديد', `<div class="grid2">
+      <label>اسم المنتج<input name="name" value="${esc(p.name)}" required></label>
+      <label>أسماء ثانية بيحكيها الزباين<input name="aliases" value="${esc(p.aliases)}" placeholder="مفصولة بفاصلة"></label>
+      <label>السعر (د.أ)<input name="price" type="number" step="0.01" value="${p.price ?? ''}" required></label>
+      <label>السعر قبل الخصم<input name="old_price" type="number" step="0.01" value="${p.old_price ?? ''}"></label></div>
+    <label>العروض<input name="offers" value="${esc(p.offers)}" placeholder="مثال: حبتين بـ 25، ثلاث حبات بـ 35"><span class="hint">اكتب العرض مع رقم السعر الكلي بالزبط، البوت ما بيقبل أي سعر مش مكتوب.</span></label>
+    <label>معلومات المنتج<textarea name="info" rows="5" placeholder="المزايا، المقاسات، الألوان، طريقة الاستخدام، لمين مناسب…">${esc(p.info)}</textarea></label>
+    <label>أسئلة متكررة وجوابها<textarea name="faq" rows="5" placeholder="س: كم بيدوم الشحن؟&#10;ج: …">${esc(p.faq)}</textarea></label>
+    <div class="row"><label class="switch"><input type="checkbox" name="available" ${p.available ? 'checked' : ''}> متوفر</label>
+      <label style="width:110px">الترتيب<input name="sort" type="number" value="${N(p.sort)}"></label></div>
+    ${p.id ? `<button type="button" class="btn sm dng" data-act="prodDel" data-id="${p.id}">حذف المنتج</button>` : ''}`, async f => {
+    const row = {name: val(f, 'name'), aliases: val(f, 'aliases'), price: N(val(f, 'price')), old_price: val(f, 'old_price') ? N(val(f, 'old_price')) : null,
+      offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'), available: val(f, 'available'), sort: N(val(f, 'sort')), updated_at: new Date().toISOString()};
+    const r = p.id ? await sb.from('bot_products').update(row).eq('id', p.id) : await sb.from('bot_products').insert(row);
+    if (r.error) throw r.error; toast('انحفظ'); render();
+  });
+}
+
+/* ================= التعلّم والتجربة ================= */
+async function vLearn() {
+  const {data: ls} = await sb.from('bot_lessons').select('*').order('active').order('id', {ascending: false});
+  const pend = (ls || []).filter(l => !l.active), act = (ls || []).filter(l => l.active);
+  const lrow = l => `<div class="item"><div class="c1">${esc(l.text)}<br><small class="m">${{manual: 'يدوي', correction: 'تصحيح', auto: 'من المحادثات'}[l.source] || ''}${l.created_by ? ' · ' + esc(l.created_by) : ''}${l.page_id ? ' · ' + esc(pageName(l.page_id)) : ''}</small></div>
+    ${l.active ? '' : `<button class="btn sm ok" data-act="lesOk" data-id="${l.id}">✓ اعتمد</button>`}<button class="btn sm" data-act="lesEdit" data-id="${l.id}">تعديل</button><button class="btn sm dng" data-act="lesDel" data-id="${l.id}">✕</button></div>`;
+  return `<div class="cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
+    <div>
+      <div class="head"><h1>الدروس</h1><span class="sp"></span><button class="btn sm" data-act="lesNew">+ درس</button><button class="btn sm pri" data-act="learnAuto">🎓 تعلّم من محادثات البنات</button></div>
+      <p class="m" style="margin-top:0">البوت بيلتزم بهالدروس بكل رد. التصحيحات من المراجعة ومن زر 🎓 بالمحادثات بتوصل هون وبتستنى موافقتك.</p>
+      ${pend.length ? `<div class="sec"><h2>بتستنى موافقتك (${pend.length})</h2><div class="list">${pend.map(lrow).join('')}</div></div>` : ''}
+      <div class="sec"><h2>شغّالة (${act.length})</h2><div class="list">${act.map(lrow).join('') || '<div class="empty card">ما في دروس لسا</div>'}</div></div>
+    </div>
+    <div>
+      <div class="head"><h1>جرّب البوت</h1><span class="sp"></span><select id="tPage" style="width:auto">${S.pages.map(p => `<option value="${esc(p.page_id)}">${esc(p.name || p.page_id)}</option>`).join('') || '<option value="">بدون صفحة</option>'}</select><button class="btn sm" data-act="chatReset">من جديد</button></div>
+      <p class="m" style="margin-top:0">احكي معه كأنك زبون. ما بينبعت إشي لحدا وما بينسجّل طلب.</p>
+      <div class="chat"><div class="msgs" id="tmsgs">${chatHtml()}</div>
+        <form id="tform"><input id="tin" placeholder="اكتب كزبون…" autocomplete="off"><button class="btn pri">إرسال</button></form></div>
+    </div></div>`;
+}
+function chatHtml() {
+  return S.chat.map(m => m.from === 'customer' ? `<div class="bub in">${esc(m.text)}</div>`
+    : `<div class="bub bot">${esc(m.text)}${m.dbg ? `<div class="dbg">${m.dbg}</div>` : ''}</div>`).join('') || '<div class="empty">ابدأ المحادثة… مثلاً: «كم سعر …؟»</div>';
+}
+
+/* ================= الصفحات ================= */
+let pagesCache = null;
+async function vPages() {
+  const saved = new Map(S.pages.map(p => [p.page_id, p]));
+  const meta = pagesCache;
+  const rows = (meta?.pages || S.pages.map(p => ({id: p.page_id, name: p.name, linked: true, assigned: true, bot: p}))).map(p => ({...p, bot: saved.get(p.id) || p.bot}));
+  return `<div class="head"><h1>الصفحات</h1><span class="sp"></span><button class="btn pri" data-act="syncPages">🔄 مزامنة كل الصفحات</button></div>
+    <p class="m" style="margin-top:0">شغّل البوت على الصفحات اللي بدك. «تأكيد تلقائي» = الطلب بيتأكد وبيروح عالجروب بدون مراجعة.</p>
+    ${meta?.errors?.length ? `<div class="card err" style="margin-bottom:10px"><small>${meta.errors.map(esc).join('<br>')}</small></div>` : ''}
+    ${!meta ? '<div class="card m" style="margin-bottom:10px">اضغط «مزامنة» عشان تجيب كل صفحات البزنس، حتى اللي مش ظاهرة.</div>' : ''}
+    <div class="list">${rows.map(p => {
+      const b = p.bot;
+      const state = !p.assigned ? pill('مش معطاة لمستخدم النظام', 'bad') : !p.linked ? pill('مش مربوطة', 'warn') : pill('مربوطة', 'good');
+      return `<div class="item"><div class="c1"><b>${esc(p.name)}</b> ${state} ${p.ig ? pill('IG @' + esc(p.ig), 'info') : ''}<br><small class="m">${esc(p.business || '')} ${p.id}</small>
+        ${!p.assigned ? '<br><small class="m">من إعدادات البزنس ← مستخدمو النظام ← تعيين أصول ← هالصفحة ← تحكم كامل. وبعدين مزامنة.</small>' : ''}
+        ${p.linked ? `<div class="row" style="margin-top:6px"><label class="switch" style="margin:0"><input type="checkbox" data-pg="${p.id}" data-k="enabled" ${b?.enabled ? 'checked' : ''}> البوت شغّال</label>
+          <label class="switch" style="margin:0"><input type="checkbox" data-pg="${p.id}" data-k="auto_confirm" ${b?.auto_confirm ? 'checked' : ''}> تأكيد تلقائي</label>
+          <button class="btn sm" data-act="pageCfg" data-id="${p.id}" data-name="${esc(p.name)}">تعليمات ومنتجات الصفحة</button></div>` : ''}</div>
+        ${p.assigned && !p.linked ? `<button class="btn sm pri" data-act="linkPage" data-id="${p.id}">ربط</button>` : ''}</div>`;
+    }).join('') || '<div class="empty card">ما في صفحات</div>'}</div>`;
+}
+async function savePage(id, patch, name) {
+  const cur = S.pages.find(p => p.page_id === id);
+  const row = {page_id: id, name: name || cur?.name || pagesCache?.pages?.find(p => p.id === id)?.name || id, ...patch, updated_at: new Date().toISOString()};
+  const {error} = await sb.from('bot_pages').upsert(row, {onConflict: 'page_id'});
+  if (error) throw error;
+  S.pages = (await sb.from('bot_pages').select('*').order('name')).data || [];
+}
+
+/* ================= الإعدادات ================= */
+const MODELS = {anthropic: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'], deepseek: ['deepseek-chat', 'deepseek-reasoner'], openai: []};
+async function vSettings() {
+  const s = S.set = (await sb.from('bot_settings').select('*').eq('id', 1).maybeSingle()).data || {};
+  const {data: wa} = await sb.from('bot_wa').select('*').eq('id', 1).maybeSingle();
+  S.wa = wa || {};
+  const keySet = await rpc('bot_key_set').catch(() => false);
+  const online = wa?.seen_at && Date.now() - Date.parse(wa.seen_at) < 120000;
+  const fees = Object.entries(s.delivery_fees || {}).map(([c, f]) => `${c} = ${f}`).join('\n');
+  if (online && wa.status === 'qr' && wa.qr) afterFns.push(() => drawQr().catch(() => {}));
+  return `<form id="sform">
+    <div class="sec card"><h2>البوت</h2>
+      <label class="switch"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}> البوت شغّال</label>
+      <div class="grid2"><label>اسم المتجر<input name="store_name" value="${esc(s.store_name)}"></label>
+        <label>بيستنى قبل الرد (ثواني)<input name="delay_sec" type="number" value="${N(s.delay_sec)}"><span class="hint">عشان إذا الزبون بعت كذا رسالة يرد عليهم مرة وحدة</span></label></div>
+      <label>تعليماتك للبوت (الأسلوب، شو يحكي، شو لأ)<textarea name="persona" rows="6" placeholder="مثال: احكي بصيغة المؤنث. اعرضي العرض دايماً. إذا سأل عن الضمان: 6 شهور…">${esc(s.persona)}</textarea></label>
+      <div class="grid2"><label>أوقات الرد<select name="hours_mode">${[['always', 'دايماً'], ['hours', 'بس بهالساعات'], ['off_hours', 'بس برا هالساعات (لما البنات مش موجودين)']].map(([k, t]) => `<option value="${k}" ${s.hours_mode === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <div class="row"><label style="flex:1">من<input name="hours_from" type="time" value="${String(s.hours_from || '09:00').slice(0, 5)}"></label><label style="flex:1">لـ<input name="hours_to" type="time" value="${String(s.hours_to || '23:00').slice(0, 5)}"></label></div></div>
+      <label>حد يومي للردود<input name="daily_cap" type="number" value="${N(s.daily_cap)}"></label></div>
+
+    <div class="sec card"><h2>إيقاف البوت من المحادثة</h2>
+      <div class="grid2"><label>كلمات الإيقاف<input name="pause_words" value="${esc((s.pause_words || []).join('، '))}"><span class="hint">لما موظفة تبعت رسالة فيها وحدة منهم، البوت بيسكت عن هالزبون. مفصولة بفاصلة</span></label>
+        <label>مدة الإيقاف (دقائق)<input name="pause_minutes" type="number" value="${N(s.pause_minutes)}"></label>
+        <label>كلمات الرجوع<input name="resume_words" value="${esc((s.resume_words || []).join('، '))}"><span class="hint">ترجّع البوت يرد على هالزبون</span></label>
+        <label>أي رد من موظفة بيوقفه (دقائق)<input name="human_pause_min" type="number" value="${N(s.human_pause_min)}"><span class="hint">0 = لأ، بس بالكلمات</span></label></div></div>
+
+    <div class="sec card"><h2>النموذج</h2>
+      <div class="grid2"><label>الخدمة<select name="provider">${[['anthropic', 'Claude (Anthropic)'], ['deepseek', 'DeepSeek'], ['openai', 'خدمة ثانية متوافقة مع OpenAI']].map(([k, t]) => `<option value="${k}" ${s.provider === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>النموذج<input name="model" value="${esc(s.model)}" list="mlist"><datalist id="mlist">${[...MODELS.anthropic, ...MODELS.deepseek].map(m => `<option value="${m}">`).join('')}</datalist><span class="hint">مقترح: claude-sonnet-5-5. أرخص: deepseek-chat</span></label>
+        <label>رابط الخدمة (للخدمات الثانية)<input name="base_url" value="${esc(s.base_url)}" dir="ltr" placeholder="https://api.deepseek.com"></label>
+        <label>مفتاح الـ API ${keySet ? pill('محفوظ ✓', 'good') : ''}<input name="api_key" type="password" dir="ltr" placeholder="${keySet ? 'اتركه فاضي إذا ما بدك تغيّره' : 'لـ DeepSeek وغيره. Claude بيستخدم سر Supabase'}"></label>
+        <label>سعر الإدخال $/مليون توكن<input name="price_in" type="number" step="0.01" value="${N(s.price_in)}"></label>
+        <label>سعر الإخراج $/مليون توكن<input name="price_out" type="number" step="0.01" value="${N(s.price_out)}"><span class="hint">بس عشان حساب التكلفة بالشاشة</span></label></div></div>
+
+    <div class="sec card"><h2>التوصيل والتأكيد</h2>
+      <label>أسعار التوصيل (كل سطر: المدينة = السعر)<textarea name="fees" rows="6" dir="rtl">${esc(fees)}</textarea></label>
+      <label class="switch"><input type="checkbox" name="confirm_notify" ${s.confirm_notify ? 'checked' : ''}> ابعت رسالة للزبون لما الطلب يتأكد من المراجعة</label>
+      <label>رسالة التأكيد<input name="confirm_msg" value="${esc(s.confirm_msg)}"><span class="hint">{no} رقم الطلب، {total} المجموع، {name} الاسم</span></label></div>
+    <div class="row" style="margin-bottom:16px"><button class="btn pri">حفظ الإعدادات</button></div></form>
+
+    <div class="sec card"><h2>جروب الواتساب</h2>
+      <p class="m" style="margin-top:0">الطلبات المؤكدة بتنبعت لجروب عن طريق برنامج صغير على كمبيوتر المكتب (واتساب ويب). اربطه برقم ثاني مش رقم الشركة.</p>
+      <div class="row">${pill(online ? (wa.status === 'online' ? '● متصل' + (wa.me ? ' ' + esc(wa.me) : '') : '● بستنى مسح الكود') : '● البرنامج مش شغّال', online && wa.status === 'online' ? 'good' : 'bad')}
+        ${wa?.seen_at ? `<small class="m">آخر اتصال ${ago(wa.seen_at)}</small>` : ''}</div>
+      ${online && wa.status === 'qr' && wa.qr ? `<p>امسح الكود من واتساب ← الأجهزة المرتبطة ← ربط جهاز:</p><div class="qr" id="qrBox"></div>` : ''}
+      ${(wa?.groups || []).length ? `<label style="margin-top:10px">الجروب اللي بتنبعت عليه الطلبات<select id="waGroup"><option value="">اختر…</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+        <button class="btn sm pri" data-act="saveGroup">حفظ الجروب</button>` : `<p class="m">${s.wa_group_name ? 'الجروب: ' + esc(s.wa_group_name) : 'بعد ما البرنامج يتصل، الجروبات بتطلع هون.'}</p>`}
+      ${S.me.admin ? `<div style="margin-top:12px"><button class="btn sm" data-act="bridgeTok">🔑 رمز البرنامج</button> <a class="btn sm" href="wa-bridge.zip" download>⬇ تنزيل البرنامج</a></div>` : ''}
+    </div>`;
+}
+async function drawQr() {
+  const box = $('#qrBox'); if (!box || !S.wa.qr) return;
+  try {
+    if (!window.QRCode) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'; s.onload = res; s.onerror = () => rej(new Error('qr')); document.head.appendChild(s); });
+    box.innerHTML = ''; new window.QRCode(box, {text: S.wa.qr, width: 240, height: 240});
+  } catch { box.innerHTML = '<small class="m">ما قدرت أعرض الكود هون. امسحه من شاشة البرنامج على الكمبيوتر.</small>'; }
+}
+const listOf = v => String(v || '').split(/[،,]/).map(x => x.trim()).filter(Boolean);
+
+/* ================= الأحداث ================= */
+const A = {
+  logout: async () => { await sb.auth.signOut(); location.reload(); },
+  tab: id => { S.tab = id; $('#drawer').hidden = true; render(); },
+  mclose: closeModal, dclose: () => { $('#drawer').hidden = true; },
+  toggleBot: async () => {
+    if (!S.set.enabled && !S.pages.some(p => p.enabled)) return toast('شغّل البوت على صفحة وحدة على الأقل من «الصفحات»', true);
+    if (!S.set.enabled && !S.products.length) return toast('ضيف المنتجات أول', true);
+    const {error} = await sb.from('bot_settings').update({enabled: !S.set.enabled, updated_at: new Date().toISOString()}).eq('id', 1);
+    if (error) return toast(error.message, true);
+    S.set.enabled = !S.set.enabled; toast(S.set.enabled ? 'البوت اشتغل 🤖' : 'البوت وقف'); render(true);
+  },
+  // الطلبات
+  ordF: id => { S.ordF = id; render(); },
+  ordOk: async id => {
+    const r = await rpc('bot_order_confirm', {oid: N(id)});
+    toast(`تأكد الطلب #${r.no}` + (r.wa === 'pending' ? ' وبينبعت للجروب' : ''));
+    if (S.set.confirm_notify && r.conv_id) fn({action: 'notify', order_id: N(id)}).catch(e => toast(errMsg(e), true));
+    await loadStats(); render(true);
+  },
+  ordNo: id => modal('رفض الطلب', `<label>السبب<select name="why">${['الزبون لغى', 'رقم غلط / ما بيرد', 'طلب مكرر', 'طلب وهمي', 'خارج التغطية', 'سبب ثاني'].map(x => `<option>${x}</option>`).join('')}</select></label><label>ملاحظة<input name="note"></label>`,
+    async f => { await rpc('bot_order_reject', {oid: N(id), why: [val(f, 'why'), val(f, 'note')].filter(Boolean).join(' — ')}); toast('انرفض'); await loadStats(); render(true); }, 'رفض'),
+  ordEdit: async id => { const o = await getOrder(id); orderForm(o, 'تعديل الطلب #' + o.no, async d => { await rpc('bot_order_edit', {oid: N(id), d}); toast('انحفظ التعديل'); render(true); }); },
+  newOrder: () => orderForm(null, 'طلب يدوي', async d => { await rpc('bot_order_manual', {d}); toast('انضاف الطلب، أكّده من «بانتظار المراجعة»'); S.ordF = 'review'; await loadStats(); render(); }),
+  cvOrder: id => { const c = $('#dbody')._conv || {}; orderForm({customer: c.customer, phone: c.phone, items: [{product: '', qty: 1, price: 0}], delivery_fee: 0}, 'طلب يدوي', async d => { await rpc('bot_order_manual', {d: {...d, conv_id: id, page_id: c.page_id}}); toast('انضاف الطلب'); loadStats().then(drawTop); }); },
+  irAdd: () => { $('#irs').insertAdjacentHTML('beforeend', window._rowTpl({product: '', qty: 1, price: 0})); },
+  irDel: (id, el) => { el.closest('.ir').remove(); $('#mform').dispatchEvent(new Event('input')); },
+  ordWa: async id => { await rpc('bot_order_resend', {oid: N(id)}); toast('بينبعت للجروب خلال ثواني'); render(true); },
+  ordCopy: async id => { const o = await getOrder(id); await navigator.clipboard.writeText(orderText(o)); toast('انسخ'); },
+  openConv: id => openConv(id).catch(e => toast(errMsg(e), true)),
+  cvPause: async (id, el) => { const m = N(el.dataset.m); await rpc('bot_conv_pause', {cid: id, mins: m}); toast(m === 0 ? 'البوت رجع يرد على هالزبون' : 'البوت وقف عن هالزبون'); openConv(id); if (S.tab === 'convs') render(true); },
+  teach: id => teach(id),
+  // المنتجات
+  prod: id => prodForm(id),
+  prodDel: async id => { if (!confirm('أكيد بدك تحذف المنتج؟')) return; const {error} = await sb.from('bot_products').delete().eq('id', id); if (error) return toast(error.message, true); closeModal(); toast('انحذف'); render(); },
+  // الدروس
+  lesNew: () => modal('درس جديد', `<label>الدرس<textarea name="t" rows="4" required placeholder="مثال: إذا الزبون حكى غالي، احكيله عن عرض الحبتين قبل ما تحوّلي."></textarea></label>`,
+    async f => { const {error} = await sb.from('bot_lessons').insert({text: val(f, 't'), source: 'manual', active: true, created_by: S.me.name}); if (error) throw error; toast('انضاف'); render(); }),
+  lesEdit: async id => { const {data: l} = await sb.from('bot_lessons').select('*').eq('id', id).single();
+    modal('تعديل الدرس', `<label>الدرس<textarea name="t" rows="4" required>${esc(l.text)}</textarea></label>`, async f => { const {error} = await sb.from('bot_lessons').update({text: val(f, 't')}).eq('id', id); if (error) throw error; render(); }); },
+  lesOk: async id => { const {error} = await sb.from('bot_lessons').update({active: true}).eq('id', id); if (error) return toast(error.message, true); await loadStats(); render(); },
+  lesDel: async id => { if (!confirm('حذف الدرس؟')) return; await sb.from('bot_lessons').delete().eq('id', id); await loadStats(); render(); },
+  learnAuto: async (_, el) => {
+    el.disabled = true; el.textContent = '🎓 بيقرأ المحادثات…';
+    try {
+      const r = await fn({action: 'learn', days: 7});
+      if (!r.lessons?.length) { toast('ما طلع دروس جديدة'); return; }
+      modal(`🎓 ${r.lessons.length} دروس مقترحة من ${r.n} محادثة`, `<p class="m" style="margin-top:0">علّم على اللي بدك تعتمده (التكلفة $${N(r.cost).toFixed(3)}):</p>` +
+        r.lessons.map((t, i) => `<label class="switch" style="align-items:flex-start;font-weight:400"><input type="checkbox" name="l${i}" checked> <textarea name="t${i}" rows="2">${esc(t)}</textarea></label>`).join(''),
+        async f => { const rows = r.lessons.map((_, i) => val(f, 'l' + i) ? {text: val(f, 't' + i), source: 'auto', active: true, created_by: S.me.name} : null).filter(Boolean);
+          if (rows.length) { const {error} = await sb.from('bot_lessons').insert(rows); if (error) throw error; } toast(`انضاف ${rows.length} درس`); render(); }, 'اعتمد المحدد');
+    } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = '🎓 تعلّم من محادثات البنات'; }
+  },
+  chatReset: () => { S.chat = []; $('#tmsgs').innerHTML = chatHtml(); },
+  // الصفحات
+  syncPages: async (_, el) => { el.disabled = true; el.textContent = '🔄 بيجيب الصفحات…'; try { pagesCache = await fn({action: 'pages'}); toast(`لقى ${pagesCache.pages.length} صفحة`); render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; el.textContent = '🔄 مزامنة كل الصفحات'; } },
+  linkPage: async (id, el) => { el.disabled = true; try { const r = await fn({action: 'link_page', id}); toast(`انربطت ${r.name}` + (r.subscribed ? '' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed); pagesCache = await fn({action: 'pages'}); S.pages = (await sb.from('bot_pages').select('*').order('name')).data || []; render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; } },
+  pageCfg: (id, el) => {
+    const p = S.pages.find(x => x.page_id === id) || {products: [], notes: ''};
+    modal('إعدادات ' + (el.dataset.name || ''), `<label>تعليمات خاصة بهالصفحة<textarea name="notes" rows="4" placeholder="مثال: هالصفحة للعطور بس. الزباين أغلبهم بنات.">${esc(p.notes)}</textarea></label>
+      <div style="font-weight:600;font-size:13.5px">المنتجات اللي البوت بيبيعها هون <small class="m">(ولا وحدة = الكل)</small></div>
+      <div style="columns:2;margin:6px 0 10px">${S.products.map(x => `<label class="switch" style="font-weight:400;margin-bottom:4px"><input type="checkbox" name="p_${x.id}" ${(p.products || []).includes(x.id) ? 'checked' : ''}> ${esc(x.name)}</label>`).join('')}</div>`,
+      async f => { await savePage(id, {notes: val(f, 'notes'), products: S.products.filter(x => val(f, 'p_' + x.id)).map(x => x.id)}, el.dataset.name); toast('انحفظ'); });
+  },
+  // الإعدادات
+  saveGroup: async () => { const g = $('#waGroup').value, name = S.wa.groups.find(x => x.id === g)?.name || null;
+    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: name}).eq('id', 1); if (error) return toast(error.message, true); toast('انحفظ الجروب'); },
+  bridgeTok: async () => { const t = await rpc('bot_bridge_token', {renew: false});
+    modal('🔑 رمز برنامج الواتساب', `<p class="m" style="margin-top:0">حطه بملف <b>config.json</b> تبع البرنامج. لا تعطيه لحدا.</p><input readonly value="${esc(t)}" dir="ltr" onclick="this.select()"><div class="row" style="margin-top:10px"><button type="button" class="btn sm" data-act="copyTok">نسخ</button><button type="button" class="btn sm dng" data-act="renewTok">رمز جديد (القديم بيوقف)</button></div>`); },
+  copyTok: async () => { await navigator.clipboard.writeText($('#mbody input').value); toast('انسخ'); },
+  renewTok: async () => { if (!confirm('البرنامج الحالي رح يوقف لحد ما تحط الرمز الجديد. أكيد؟')) return; $('#mbody input').value = await rpc('bot_bridge_token', {renew: true}); toast('انعمل رمز جديد'); },
+};
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-act]'); if (!el) { if (e.target.id === 'drawer') $('#drawer').hidden = true; if (e.target.id === 'modal') closeModal(); return; }
+  const f = A[el.dataset.act]; if (!f) return;
+  if (el.tagName === 'A') return;
+  e.preventDefault();
+  try { await f(el.dataset.id, el); } catch (er) { toast(errMsg(er), true); }
+});
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.dataset.pg) {
+    try {
+      const name = pagesCache?.pages?.find(p => p.id === t.dataset.pg)?.name;
+      await savePage(t.dataset.pg, {[t.dataset.k]: t.checked}, name);
+      toast(t.dataset.k === 'enabled' ? (t.checked ? 'البوت اشتغل على هالصفحة' : 'البوت وقف على هالصفحة') : (t.checked ? 'الطلبات رح تتأكد تلقائياً' : 'الطلبات رح تستنى المراجعة'));
+    } catch (er) { toast(errMsg(er), true); t.checked = !t.checked; }
+  }
+});
+let qT;
+document.addEventListener('input', e => {
+  if (e.target.id === 'ordQ' || e.target.id === 'convQ') { clearTimeout(qT); qT = setTimeout(() => { S[e.target.id] = e.target.value.trim(); render(true).then(() => { const i = $('#' + e.target.id); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 450); }
+});
+document.addEventListener('submit', async e => {
+  if (e.target.id === 'tform') {
+    e.preventDefault();
+    const t = $('#tin').value.trim(); if (!t) return;
+    S.chat.push({from: 'customer', text: t}); $('#tin').value = ''; $('#tmsgs').innerHTML = chatHtml() + '<div class="bub bot m">…</div>'; $('#tmsgs').scrollTop = 1e6;
+    try {
+      const r = await fn({action: 'test', page_id: $('#tPage')?.value || '', messages: S.chat.map(m => ({from: m.from, text: m.text}))});
+      const dbg = [r.stage && 'المرحلة: ' + ({chat: 'سؤال', collecting: 'بيجمع بيانات', summary: 'ملخص', confirmed: '✅ الزبون أكّد', handoff: '🙋 تحويل'}[r.stage] || r.stage),
+        r.items?.length && 'الطلب: ' + r.items.map(i => `${i.product}×${i.qty}=${i.line_total}`).join('، ') + ` + توصيل ${r.fee}`,
+        r.handoff_reason && 'سبب التحويل: ' + r.handoff_reason, r.problems?.length && '⛔ ما كان رح ينبعت: ' + r.problems.join(' | '), `$${N(r.cost).toFixed(4)} · ${r.model}`].filter(Boolean).map(esc).join('<br>');
+      S.chat.push({from: 'bot', text: r.reply || '(بدون رد)', dbg});
+    } catch (er) { S.chat.push({from: 'bot', text: '⚠ ' + errMsg(er)}); }
+    $('#tmsgs').innerHTML = chatHtml(); $('#tmsgs').scrollTop = 1e6;
+    return;
+  }
+  if (e.target.id === 'sform') {
+    e.preventDefault();
+    const f = e.target, fees = {};
+    String(val(f, 'fees')).split('\n').forEach(l => { const [c, v] = l.split(/[=:،,]/).map(x => x?.trim()); if (c && v !== undefined && v !== '') fees[c] = N(v); });
+    const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
+      hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
+      pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
+      provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      delivery_fees: fees, confirm_notify: val(f, 'confirm_notify'), confirm_msg: val(f, 'confirm_msg'),
+      fn_url: String(CFG.url || '').replace(/\/$/, '') + '/functions/v1/bot-agent', updated_at: new Date().toISOString()};
+    try {
+      const {error} = await sb.from('bot_settings').update(row).eq('id', 1); if (error) throw error;
+      if (val(f, 'api_key')) await rpc('bot_set_key', {k: val(f, 'api_key')});
+      Object.assign(S.set, row); toast('انحفظت الإعدادات'); render(true);
+    } catch (er) { toast(errMsg(er), true); }
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeModal(); $('#drawer').hidden = true; } });
+
+boot().catch(e => { $('#boot').innerHTML = `<p class="err">${esc(errMsg(e))}</p>`; });
+})();

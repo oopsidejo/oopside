@@ -349,6 +349,7 @@ async function enter(user, fresh) {
   if (isClient()) { ui.view = 'portal'; $('#login').hidden = true; $('.app').hidden = false; return render(); }
   const wl = wsList();
   if (!K.dlvOnly && !wl.length && K.dlvLink && can('dlv')) { location.replace('delivery.html'); return; }
+  if (!K.dlvOnly && !wl.length && K.botLink && can('bot')) { location.replace('bot.html'); return; }
   ui.ws = lsGet('saber-ws-' + me.id); if (!wl.includes(ui.ws)) ui.ws = '';
   if (wl.length > 1 && (fresh || !ui.ws)) return showWsChooser(wl);
   goWs(ui.ws || wl[0] || (K.dlvOnly ? 'dlv' : 'store'), true);
@@ -423,7 +424,7 @@ async function render(soft) {
   setIcon(logoOf(lw));
   const bar = $('#wsbar');
   if (bar) { bar.hidden = isClient(); const other = wl.find(w => w !== ws);
-    bar.innerHTML = `<div class="wsin"><i class="${logoOf(ws) ? 'img' : ''}">${markHtml(ws, WS[ws].mark)}</i><div><small>إنت هلأ بـ</small><b>${esc(wsName(ws))}</b></div></div>${other ? `<button class="btn sm wsbtn" data-act="switchWs" type="button"><span aria-hidden="true">⇄</span> ${wl.length > 2 ? 'بدّل القسم' : 'روح لـ' + esc(wsName(other))}</button>` : ''}${K.dlvLink && can('dlv') ? '<a class="btn sm wsbtn" href="delivery.html">🚚 شركة التوصيل ↗</a>' : ''}${K.dlvOnly && (STORE_ONLY.some(k => can(k)) || can('agency') || can('leads')) ? '<a class="btn sm wsbtn" href="index.html">↩ النظام الرئيسي</a>' : ''}`; }
+    bar.innerHTML = `<div class="wsin"><i class="${logoOf(ws) ? 'img' : ''}">${markHtml(ws, WS[ws].mark)}</i><div><small>إنت هلأ بـ</small><b>${esc(wsName(ws))}</b></div></div>${other ? `<button class="btn sm wsbtn" data-act="switchWs" type="button"><span aria-hidden="true">⇄</span> ${wl.length > 2 ? 'بدّل القسم' : 'روح لـ' + esc(wsName(other))}</button>` : ''}${K.dlvLink && can('dlv') ? '<a class="btn sm wsbtn" href="delivery.html">🚚 شركة التوصيل ↗</a>' : ''}${K.botLink && !K.dlvOnly && can('bot') ? '<a class="btn sm wsbtn" href="bot.html">🤖 بوت المبيعات ↗</a>' : ''}${K.dlvOnly && (STORE_ONLY.some(k => can(k)) || can('agency') || can('leads')) ? '<a class="btn sm wsbtn" href="index.html">↩ النظام الرئيسي</a>' : ''}`; }
   $('#me').innerHTML = `<div><b>${esc(me.name || me.email)}</b><small>${esc(me.role)}${K.statusLine ? ' · ' + K.statusLine : ''}</small></div><div class="row" style="gap:4px"><button data-act="myPw">كلمة السر</button><button data-act="logout">خروج</button></div>`;
   const nav = isClient() ? [['', ['portal']]] : NAVS[ws].map(([g, ks]) => [g, ks.filter(k => can(k))]).filter(g => g[1].length);
   $('#nav').innerHTML = nav.map(([g, ks]) => `<div class="grp">${g}</div>` + ks.map(k => `<button class="${ui.view === k || (k === 'agency' && ui.view === 'client') || (k === 'oreq' && ui.view === 'oreqd') || (k === 'docs' && ui.view === 'ctd') ? 'on' : ''}" data-act="go" data-id="${k}"><span>${SEC_NAME[k]}</span>${K.badges[k] ? `<em class="${K.badgeRed[k] ? 'red' : ''}">${K.badges[k]}</em>` : ''}</button>`).join('')).join('');
