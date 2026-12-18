@@ -469,28 +469,32 @@ const A = {
   },
   learnFaq: async (_, el) => {
     const pid = $('#lfPage').value, total = N($('#lfN').value), step = 50, prog = $('#lfProg');
-    el.disabled = true; let faq = [], lessons = [], cost = 0, read = 0;
+    el.disabled = true; let faq = [], lessons = [], cost = 0, read = 0, cursor = '', src = '';
     try {
       for (let off = 0; off < total; off += step) {
-        prog.textContent = `بيقرأ المحادثات ${off + 1}–${Math.min(off + step, total)} من ${total}… (لا تسكّر الصفحة)`;
-        const r = await fn({action: 'learn_faq', page_id: pid, offset: off, limit: step});
+        prog.textContent = `بيقرأ المحادثات ${off + 1}–${Math.min(off + step, total)} من ${total}${src === 'meta' ? ' (من ميتا مباشرة)' : ''}… (لا تسكّر الصفحة)`;
+        const r = await fn({action: 'learn_faq', page_id: pid, offset: off, limit: step, cursor, src});
         faq.push(...(r.faq || [])); lessons.push(...(r.lessons || [])); cost += N(r.cost); read += N(r.n);
+        cursor = r.cursor || ''; src = r.src || src;
         if (r.done) break;
       }
-      if (!read) { prog.textContent = 'ما لقيت محادثات فيها ردود من البنات.'; return; }
+      if (!read) { prog.textContent = 'ما لقيت محادثات فيها ردود من البنات، لا بالنظام ولا على ميتا.'; return; }
       prog.textContent = `قرأ ${read} محادثة. بيدمج النتائج…`;
       const m = await fn({action: 'learn_merge', faq, lessons}); cost += N(m.cost);
       prog.textContent = `خلص: ${read} محادثة، التكلفة $${cost.toFixed(2)}. راجع واعتمد 👇`;
       const prods = (m.products || []).filter(x => S.products.some(p => p.name === x.product) && String(x.faq || '').trim());
+      const others = (m.products || []).filter(x => !S.products.some(p => p.name === x.product) && String(x.faq || '').trim());
       modal(`📚 نتيجة التعلّم من ${read} محادثة`, `<p class="m" style="margin-top:0">كل منتج: النص الجديد للأسئلة المتكررة (بيستبدل القديم). عدّل أي إشي قبل ما تعتمد. التكلفة $${cost.toFixed(2)}.</p>
         ${prods.map((x, i) => `<div class="card" style="margin-bottom:8px"><label class="switch" style="margin:0 0 6px"><input type="checkbox" name="u${i}" checked> <b>${esc(x.product)}</b></label><textarea name="f${i}" rows="6">${esc(x.faq)}</textarea></div>`).join('') || '<p class="m">ما طلع أسئلة لمنتجات القائمة.</p>'}
+        ${others.length ? `<div style="font-weight:600;margin:8px 0 4px">منتجات انحكى عنها بس مش بقائمة المنتجات</div><p class="m" style="margin:0 0 6px">الأحسن تضيفها من «المنتجات» بسعرها، وتلزق هالأسئلة بخانة الأسئلة المتكررة. أو علّمها هون لتنحفظ كدرس لهالصفحة.</p>` + others.map((x, i) => `<div class="card" style="margin-bottom:8px"><label class="switch" style="margin:0 0 6px"><input type="checkbox" name="o${i}"> <b>${esc(x.product)}</b></label><textarea name="of${i}" rows="5">${esc(x.faq)}</textarea></div>`).join('') : ''}
         ${m.general ? `<div class="card" style="margin-bottom:8px"><label class="switch" style="margin:0 0 6px"><input type="checkbox" name="ug" checked> <b>أسئلة عامة (بتنضاف كدرس)</b></label><textarea name="fg" rows="5">${esc(m.general)}</textarea></div>` : ''}
         ${(m.lessons || []).length ? `<div style="font-weight:600;margin:8px 0 4px">دروس بالأسلوب</div>` + m.lessons.map((t, i) => `<label class="switch" style="align-items:flex-start;font-weight:400"><input type="checkbox" name="l${i}" checked> <textarea name="t${i}" rows="2">${esc(t)}</textarea></label>`).join('') : ''}`,
         async f => {
           let n = 0;
           for (let i = 0; i < prods.length; i++) if (val(f, 'u' + i)) { const p = S.products.find(x => x.name === prods[i].product); const {error} = await sb.from('bot_products').update({faq: val(f, 'f' + i), updated_at: new Date().toISOString()}).eq('id', p.id); if (error) throw error; n++; }
-          const rows = (m.lessons || []).map((_, i) => val(f, 'l' + i) ? {text: val(f, 't' + i), source: 'auto', active: true, created_by: S.me.name} : null).filter(Boolean);
-          if (m.general && val(f, 'ug')) rows.push({text: 'أسئلة عامة وأجوبتها:\n' + val(f, 'fg'), source: 'auto', active: true, created_by: S.me.name});
+          const rows = (m.lessons || []).map((_, i) => val(f, 'l' + i) ? {text: val(f, 't' + i), source: 'auto', active: true, created_by: S.me.name, page_id: pid || null} : null).filter(Boolean);
+          others.forEach((x, i) => { if (val(f, 'o' + i)) rows.push({text: `أسئلة عن «${x.product}»:\n` + val(f, 'of' + i), source: 'auto', active: true, created_by: S.me.name, page_id: pid || null}); });
+          if (m.general && val(f, 'ug')) rows.push({text: 'أسئلة عامة وأجوبتها:\n' + val(f, 'fg'), source: 'auto', active: true, created_by: S.me.name, page_id: pid || null});
           if (rows.length) { const {error} = await sb.from('bot_lessons').insert(rows); if (error) throw error; }
           toast(`انحفظت أسئلة ${n} منتج و${rows.length} درس`); render();
         }, 'اعتمد المحدد');
