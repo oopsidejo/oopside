@@ -229,7 +229,7 @@ function teach(msgId) {
 async function vProducts() {
   S.products = (await sb.from('bot_products').select('*').order('sort').order('name')).data || [];
   return `<div class="head"><h1>المنتجات</h1><span class="m">البوت ما بيحكي غير اللي مكتوب هون. أي سعر أو معلومة مش هون، بيحوّل لموظفة.</span><span class="sp"></span><button class="btn pri" data-act="prod">+ منتج</button></div>
-    <div class="list">${S.products.map(p => `<div class="item"><div class="c1"><b>${esc(p.name)}</b> ${p.available ? '' : pill('خلص', 'bad')}
+    <div class="list">${S.products.map(p => `<div class="item">${p.images?.[0] ? `<img src="${esc(p.images[0])}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">` : ''}<div class="c1"><b>${esc(p.name)}</b> ${p.available ? '' : pill('خلص', 'bad')}
       <div><b>${jd(p.price)}</b>${p.old_price ? ` <s class="m">${jd(p.old_price)}</s>` : ''}${p.offers ? ` · <span class="m">عروض: ${esc(p.offers)}</span>` : ''}</div>
       <small class="m">${esc((p.info || '').slice(0, 140))}${(p.info || '').length > 140 ? '…' : ''}</small>
       ${p.info && p.faq ? '' : `<br><small class="err">${!p.info ? 'ناقص: المعلومات. ' : ''}${!p.faq ? 'ناقص: الأسئلة المتكررة.' : ''}</small>`}</div>
@@ -245,14 +245,40 @@ function prodForm(id) {
     <label>العروض<input name="offers" value="${esc(p.offers)}" placeholder="مثال: حبتين بـ 25، ثلاث حبات بـ 35"><span class="hint">اكتب العرض مع رقم السعر الكلي بالزبط، البوت ما بيقبل أي سعر مش مكتوب.</span></label>
     <label>معلومات المنتج<textarea name="info" rows="5" placeholder="المزايا، المقاسات، الألوان، طريقة الاستخدام، لمين مناسب…">${esc(p.info)}</textarea></label>
     <label>أسئلة متكررة وجوابها<textarea name="faq" rows="5" placeholder="س: كم بيدوم الشحن؟&#10;ج: …">${esc(p.faq)}</textarea></label>
+    <div style="font-weight:600;font-size:13.5px;margin-bottom:4px">الصور <small class="m">(لحد 4، البوت بيبعتها لما الزبون يطلب يشوف المنتج)</small></div>
+    <div class="imgs" id="pImgs">${(p.images || []).map(imgThumb).join('')}<label class="imgAdd">+ صورة<input type="file" accept="image/*" multiple id="pImgIn" hidden></label></div>
     <div class="row"><label class="switch"><input type="checkbox" name="available" ${p.available ? 'checked' : ''}> متوفر</label>
       <label style="width:110px">الترتيب<input name="sort" type="number" value="${N(p.sort)}"></label></div>
     ${p.id ? `<button type="button" class="btn sm dng" data-act="prodDel" data-id="${p.id}">حذف المنتج</button>` : ''}`, async f => {
     const row = {name: val(f, 'name'), aliases: val(f, 'aliases'), price: N(val(f, 'price')), old_price: val(f, 'old_price') ? N(val(f, 'old_price')) : null,
-      offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'), available: val(f, 'available'), sort: N(val(f, 'sort')), updated_at: new Date().toISOString()};
+      offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'), available: val(f, 'available'), sort: N(val(f, 'sort')),
+      images: $$('#pImgs [data-url]').map(x => x.dataset.url), updated_at: new Date().toISOString()};
     const r = p.id ? await sb.from('bot_products').update(row).eq('id', p.id) : await sb.from('bot_products').insert(row);
     if (r.error) throw r.error; toast('انحفظ'); render();
   });
+}
+
+const imgThumb = u => `<div class="imgT" data-url="${esc(u)}"><img src="${esc(u)}" alt=""><button type="button" data-act="imgDel" aria-label="حذف">✕</button></div>`;
+// تصغير الصورة قبل الرفع (أسرع للزبون وأوفر بالتخزين)
+async function shrink(file, max = 1280) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+}
+async function uploadImgs(files) {
+  const box = $('#pImgs'); if (!box) return;
+  for (const f of files) {
+    if ($$('#pImgs [data-url]').length >= 4) { toast('بالكثير 4 صور للمنتج', true); break; }
+    try {
+      const blob = await shrink(f), path = `p/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const {error} = await sb.storage.from('bot-products').upload(path, blob, {contentType: 'image/jpeg', upsert: false});
+      if (error) throw error;
+      const url = sb.storage.from('bot-products').getPublicUrl(path).data.publicUrl;
+      box.querySelector('.imgAdd').insertAdjacentHTML('beforebegin', imgThumb(url));
+    } catch (e) { toast('ما انرفعت الصورة: ' + errMsg(e), true); }
+  }
 }
 
 /* ================= التعلّم والتجربة ================= */
@@ -277,7 +303,7 @@ async function vLearn() {
 }
 function chatHtml() {
   return S.chat.map(m => m.from === 'customer' ? `<div class="bub in">${esc(m.text)}</div>`
-    : `<div class="bub bot">${esc(m.text)}${m.dbg ? `<div class="dbg">${m.dbg}</div>` : ''}</div>`).join('') || '<div class="empty">ابدأ المحادثة… مثلاً: «كم سعر …؟»</div>';
+    : `<div class="bub bot">${esc(m.text)}${(m.imgs || []).map(u => `<img src="${esc(u)}" alt="" style="display:block;max-width:160px;border-radius:8px;margin-top:6px">`).join('')}${m.dbg ? `<div class="dbg">${m.dbg}</div>` : ''}</div>`).join('') || '<div class="empty">ابدأ المحادثة… مثلاً: «كم سعر …؟»</div>';
 }
 
 /* ================= الصفحات ================= */
@@ -422,6 +448,7 @@ const A = {
     } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = '🎓 تعلّم من محادثات البنات'; }
   },
   chatReset: () => { S.chat = []; $('#tmsgs').innerHTML = chatHtml(); },
+  imgDel: (_, el) => el.closest('.imgT').remove(),
   // الصفحات
   syncPages: async (_, el) => { el.disabled = true; el.textContent = '🔄 بيجيب الصفحات…'; try { pagesCache = await fn({action: 'pages'}); toast(`لقى ${pagesCache.pages.length} صفحة`); render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; el.textContent = '🔄 مزامنة كل الصفحات'; } },
   linkPage: async (id, el) => { el.disabled = true; try { const r = await fn({action: 'link_page', id}); toast(`انربطت ${r.name}` + (r.subscribed ? '' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed); pagesCache = await fn({action: 'pages'}); S.pages = (await sb.from('bot_pages').select('*').order('name')).data || []; render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; } },
@@ -450,6 +477,7 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.id === 'pImgIn') { await uploadImgs([...t.files]); t.value = ''; return; }
   if (t.dataset.pg) {
     try {
       const name = pagesCache?.pages?.find(p => p.id === t.dataset.pg)?.name;
@@ -472,7 +500,7 @@ document.addEventListener('submit', async e => {
       const dbg = [r.stage && 'المرحلة: ' + ({chat: 'سؤال', collecting: 'بيجمع بيانات', summary: 'ملخص', confirmed: '✅ الزبون أكّد', handoff: '🙋 تحويل'}[r.stage] || r.stage),
         r.items?.length && 'الطلب: ' + r.items.map(i => `${i.product}×${i.qty}=${i.line_total}`).join('، ') + ` + توصيل ${r.fee}`,
         r.handoff_reason && 'سبب التحويل: ' + r.handoff_reason, r.problems?.length && '⛔ ما كان رح ينبعت: ' + r.problems.join(' | '), `$${N(r.cost).toFixed(4)} · ${r.model}`].filter(Boolean).map(esc).join('<br>');
-      S.chat.push({from: 'bot', text: r.reply || '(بدون رد)', dbg});
+      S.chat.push({from: 'bot', text: r.reply || '(بدون رد)', dbg, imgs: r.images || []});
     } catch (er) { S.chat.push({from: 'bot', text: '⚠ ' + errMsg(er)}); }
     $('#tmsgs').innerHTML = chatHtml(); $('#tmsgs').scrollTop = 1e6;
     return;
