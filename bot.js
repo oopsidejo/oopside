@@ -11,6 +11,9 @@ const jd = v => (Math.round(N(v) * 100) / 100) + ' د.أ';
 const pill = (t, c = '') => `<span class="pill ${c}">${t}</span>`;
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? 'هلأ' : m < 60 ? `قبل ${m} د` : m < 1440 ? `قبل ${Math.round(m / 60)} س` : new Date(t).toLocaleDateString('ar-JO', {day: 'numeric', month: 'short'}); };
 const tm = t => t ? new Date(t).toLocaleString('ar-JO', {hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short'}) : '';
+// نص الرسالة مع صور الزبون ([صورة] رابط) كصور مصغّرة
+const msgHtml = t => esc(String(t ?? '').replace(/\[صورة\] https?:\/\/\S+/g, '\u0001$&\u0001')).replace(/\u0001\[صورة\] (https?:\/\/[^\u0001]+)\u0001/g, (_, u) => `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" alt="صورة" style="display:block;max-width:180px;border-radius:8px;margin:4px 0"></a>`);
+const plain = t => String(t ?? '').replace(/\[صورة\] https?:\/\/\S+/g, '📷 صورة');
 const waLink = p => 'https://wa.me/962' + String(p || '').replace(/\D/g, '').replace(/^0/, '');
 
 let toastT;
@@ -193,7 +196,7 @@ async function vConvs() {
     ? pill(Date.parse(c.bot_paused_until) - Date.now() > 864e5 * 30 ? '⏸ موقف' : '⏸ موقف لحد ' + new Date(c.bot_paused_until).toLocaleTimeString('ar-JO', {hour: '2-digit', minute: '2-digit'}), 'info') : pill('🤖 البوت شغّال', 'good');
   return `<div class="head"><h1>المحادثات</h1><span class="m">آخر 7 أيام، على الصفحات اللي البوت شغّال عليها</span><span class="sp"></span><input id="convQ" placeholder="بحث" value="${esc(S.convQ)}" style="width:180px"></div>
     <div class="convs">${list.map(c => `<div class="conv" data-act="openConv" data-id="${c.id}">
-      <div class="c1"><div><b>${esc(c.customer || 'زبون')}</b> <small class="m">${esc(c.channel || '')} · ${esc(c.page_name || '')}</small></div><div class="m">${esc(c.last_text || '')}</div></div>
+      <div class="c1"><div><b>${esc(c.customer || 'زبون')}</b> <small class="m">${esc(c.channel || '')} · ${esc(c.page_name || '')}</small></div><div class="m">${esc(plain(c.last_text))}</div></div>
       <div style="text-align:left">${st(c)}${c.order_no ? '<br>' + pill('🛒 #' + c.order_no, 'info') : ''}<br><small class="m">${ago(c.last_at)}</small></div></div>`).join('') || '<div class="empty card">ما في محادثات لسا. تأكد إنه البوت شغّال على صفحة من «الصفحات».</div>'}</div>`;
 }
 async function openConv(id) {
@@ -208,7 +211,7 @@ async function openConv(id) {
       ${c.bot_handoff ? '<small class="m">البوت حوّلها لموظفة ووقف. ردّوا عليه من صندوق الرسائل، وبعدين رجّعوا البوت إذا بدكم.</small>' : ''}</div>
     <div class="msgs" id="cmsgs">${msgs.map(m => {
       const cls = m.dir === 'in' ? 'in' : m.dir === 'note' ? 'note' : m.by === 'البوت' ? 'bot' : 'hum';
-      return `<div class="bub ${cls}">${cls === 'bot' ? `<button class="teach" title="علّم البوت الرد الصح" data-act="teach" data-id="${m.id}">🎓</button>` : ''}${esc(m.text)}<small>${cls === 'bot' ? '🤖 البوت · ' : cls === 'hum' ? esc(m.by || 'موظفة') + ' · ' : ''}${tm(m.at)}</small></div>`;
+      return `<div class="bub ${cls}">${cls === 'bot' ? `<button class="teach" title="علّم البوت الرد الصح" data-act="teach" data-id="${m.id}">🎓</button>` : ''}${msgHtml(m.text)}<small>${cls === 'bot' ? '🤖 البوت · ' : cls === 'hum' ? esc(m.by || 'موظفة') + ' · ' : ''}${tm(m.at)}</small></div>`;
     }).join('') || '<div class="empty">ما في رسائل</div>'}</div>`;
   b._msgs = msgs; b._conv = c;
   const box = $('#cmsgs'); box.scrollTop = box.scrollHeight;
@@ -217,7 +220,7 @@ function teach(msgId) {
   const msgs = $('#dbody')._msgs || [], i = msgs.findIndex(m => String(m.id) === String(msgId)), m = msgs[i];
   const q = [...msgs.slice(0, i)].reverse().find(x => x.dir === 'in');
   modal('🎓 علّم البوت', `<p class="m" style="margin-top:0">اكتب شو كان لازم يرد. هاد الدرس بيستخدمه البوت بكل المحادثات الجاية${can() ? '' : ' (بعد موافقة المدير)'}.</p>
-    <label>الزبون حكى<textarea name="q" rows="2">${esc(q?.text || '')}</textarea></label>
+    <label>الزبون حكى<textarea name="q" rows="2">${esc(plain(q?.text))}</textarea></label>
     <label>البوت ردّ<textarea rows="2" disabled>${esc(m?.text || '')}</textarea></label>
     <label>الرد الصح<textarea name="a" rows="3" required></textarea></label>`, async f => {
     await rpc('bot_lesson_suggest', {txt: `لما الزبون يحكي مثل: «${val(f, 'q')}» — الرد الصح: «${val(f, 'a')}»`, pid: $('#dbody')._conv?.page_id || null});
@@ -376,6 +379,10 @@ async function vSettings() {
     <div class="sec card"><h2>الطلبات</h2>
       <label>متى الطلب بيعتبر مؤكد<select name="order_flow"><option value="direct" ${s.order_flow !== 'ask' ? 'selected' : ''}>أول ما يبعت المنتج والرقم والعنوان (بدون سؤال)</option><option value="ask" ${s.order_flow === 'ask' ? 'selected' : ''}>بعد ما البوت يبعت ملخص والزبون يحكي «تمام»</option></select></label>
       <label>رسالة تأكيد الطلب للزبون<textarea name="order_reply" rows="5">${esc(s.order_reply)}</textarea><span class="hint">{items} المنتجات والأسعار، {phone} الرقم، {address} العنوان، {name} الاسم، {fee} التوصيل، {total} المجموع، {no} رقم الطلب. كل هدول بيعبّيهم النظام، مش البوت.</span></label></div>
+    <div class="sec card"><h2>التحويل لموظفة</h2>
+      <p class="m" style="margin-top:0">لما البوت يحوّل زبون، بيبعت تنبيه على جروب الموظفات (بتختاره تحت بقسم الواتساب).</p>
+      <label class="switch"><input type="checkbox" name="handoff_resume" ${s.handoff_resume !== false ? 'checked' : ''}> إذا ما حدا ردّ، البوت بيرجع يكمّل لحاله</label>
+      <label>بعد قديش (دقائق)<input name="handoff_wait_min" type="number" min="1" max="2" value="${N(s.handoff_wait_min) || 1}"><span class="hint">دقيقة أو دقيقتين. بيكمّل باللي تعلّمه، وإذا السؤال مش مكتوب جوابه بيحكي للزبون إنه رح نتأكدله</span></label></div>
     <div class="sec card"><h2>التذكير لما الزبون ما يرد</h2>
       <label class="switch"><input type="checkbox" name="followup_on" ${s.followup_on ? 'checked' : ''}> شغّال</label>
       <div class="grid2"><label>بعد قديش من آخر رد للبوت (دقائق)<input name="followup_after_min" type="number" min="10" value="${N(s.followup_after_min) || 60}"></label>
@@ -393,7 +400,8 @@ async function vSettings() {
         ${wa?.seen_at ? `<small class="m">آخر اتصال ${ago(wa.seen_at)}</small>` : ''}</div>
       ${online && wa.status === 'qr' && wa.qr ? `<p>امسح الكود من واتساب ← الأجهزة المرتبطة ← ربط جهاز:</p><div class="qr" id="qrBox"></div>` : ''}
       ${(wa?.groups || []).length ? `<label style="margin-top:10px">الجروب اللي بتنبعت عليه الطلبات<select id="waGroup"><option value="">اختر…</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
-        <button class="btn sm pri" data-act="saveGroup">حفظ الجروب</button>` : `<p class="m">${s.wa_group_name ? 'الجروب: ' + esc(s.wa_group_name) : 'بعد ما البرنامج يتصل، الجروبات بتطلع هون.'}</p>`}
+        <label>جروب الموظفات (تنبيه لما البوت يحوّل زبون)<select id="waGroup2"><option value="">بدون</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_handoff_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+        <button class="btn sm pri" data-act="saveGroup">حفظ الجروبات</button>` : `<p class="m">${s.wa_group_name ? 'الجروب: ' + esc(s.wa_group_name) : 'بعد ما البرنامج يتصل، الجروبات بتطلع هون.'}</p>`}
       ${S.me.admin ? `<div style="margin-top:12px"><button class="btn sm" data-act="bridgeTok">🔑 رمز البرنامج</button> <a class="btn sm" href="wa-bridge.zip" download>⬇ تنزيل البرنامج</a></div>` : ''}
     </div>`;
 }
@@ -501,8 +509,9 @@ const A = {
       async f => { await savePage(id, {notes: val(f, 'notes'), products: S.products.filter(x => val(f, 'p_' + x.id)).map(x => x.id)}, el.dataset.name); toast('انحفظ'); });
   },
   // الإعدادات
-  saveGroup: async () => { const g = $('#waGroup').value, name = S.wa.groups.find(x => x.id === g)?.name || null;
-    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: name}).eq('id', 1); if (error) return toast(error.message, true); toast('انحفظ الجروب'); },
+  saveGroup: async () => { const g = $('#waGroup').value, g2 = $('#waGroup2')?.value || '', nm = id => S.wa.groups.find(x => x.id === id)?.name || null;
+    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: nm(g), wa_handoff_group_id: g2 || null, wa_handoff_group_name: nm(g2)}).eq('id', 1);
+    if (error) return toast(error.message, true); toast('انحفظت الجروبات'); },
   bridgeTok: async () => { const t = await rpc('bot_bridge_token', {renew: false});
     modal('🔑 رمز برنامج الواتساب', `<p class="m" style="margin-top:0">حطه بملف <b>config.json</b> تبع البرنامج. لا تعطيه لحدا.</p><input readonly value="${esc(t)}" dir="ltr" onclick="this.select()"><div class="row" style="margin-top:10px"><button type="button" class="btn sm" data-act="copyTok">نسخ</button><button type="button" class="btn sm dng" data-act="renewTok">رمز جديد (القديم بيوقف)</button></div>`); },
   copyTok: async () => { await navigator.clipboard.writeText($('#mbody input').value); toast('انسخ'); },
@@ -555,6 +564,7 @@ document.addEventListener('submit', async e => {
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
       provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
+      handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
       delivery_fees: fees, confirm_notify: val(f, 'confirm_notify'), confirm_msg: val(f, 'confirm_msg'),
       fn_url: String(CFG.url || '').replace(/\/$/, '') + '/functions/v1/bot-agent', updated_at: new Date().toISOString()};
