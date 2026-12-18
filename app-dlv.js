@@ -429,7 +429,20 @@ function parcelForm(p) {
         closeM(true);
         if (pr) await printParcels([r.id]);
         if (again) return parcelForm(null);
-      } else { await db.upd('dlv_parcels', {id: p.id}, row); toast('انحفظ التعديل'); closeM(true); }
+      } else {
+        await db.upd('dlv_parcels', {id: p.id}, row); toast('انحفظ التعديل'); closeM(true);
+        // الطرد مبعوت لشركة توصيل: منبعتلهم التعديل كمان (إذا لسا ما استلموه)
+        const keys = ['receiver_name', 'receiver_phone', 'receiver_phone2', 'zone_id', 'address', 'cod_amount', 'service_type', 'items', 'qty', 'notes', 'inspection'];
+        const changed = keys.some(k => String(row[k] ?? '') !== String(p[k] ?? '')) || JSON.stringify(row.flags || []) !== JSON.stringify(p.flags || []);
+        if (staff && p.partner_id && p.partner_ref && changed) {
+          toast('بيبعت التعديل لشركة التوصيل…');
+          try {
+            const r = await db.fn('partner-push', {partner_id: p.partner_id, parcel_ids: [p.id], action: 'sync', zone_changed: N(row.zone_id) !== N(p.zone_id)});
+            if (r?.error) throw new Error(r.error);
+            toast(r.mode === 'recreated' ? `انبعت للشركة طرد جديد برقم ${r.ref} بدل ${r.old}. اطبع البوليصة من جديد 🖨️` : 'التعديل وصل لشركة التوصيل ✅');
+          } catch (x) { toast('⚠️ التعديل ما وصل لشركة التوصيل: ' + K.arabicErr(x), true); }
+        }
+      }
       rer();
     } catch (x) { err(K.arabicErr(x)); }
   };
