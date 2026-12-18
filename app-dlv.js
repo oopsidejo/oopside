@@ -207,7 +207,7 @@ async function parcelsView() {
     {h: 'الحالة', f: p => spP(p) + (p.status === 'postponed' && p.postponed_to ? `<br><small class="m">لـ ${p.postponed_to}</small>` : '') + (p.return_statement_id ? `<br><small class="m">كشف رواجع #${p.return_statement_id}</small>` : '') + (staff && p.partner_id ? `<br><small class="m">🚚 مع ${esc(D().partners.find(x => x.id === p.partner_id)?.name || 'شركة شريكة')}${p.partner_ref ? ' #' + esc(p.partner_ref) : ''}</small>` : '')},
     ...(staff ? [{h: 'المندوب', f: p => p.driver_id ? esc(dName(p.driver_id)) : '<small class="m">—</small>'}] : []),
     {h: 'التاريخ', f: p => `<small>${fmtDT(p.created_at)}</small>`},
-    {h: '', f: p => `<button class="btn sm" data-act="dlPrint" data-id="${p.id}" title="طباعة">🖨</button>${(edit || (mer && p.status === 'review')) ? ` <button class="btn sm" data-act="dlEdit" data-id="${p.id}">تعديل</button>` : ''}`}];
+    {h: '', f: p => `<button class="btn sm" data-act="dlPrint" data-id="${p.id}" title="طباعة">🖨</button>${(edit || (mer && p.status === 'review')) ? ` <button class="btn sm" data-act="dlEdit" data-id="${p.id}">تعديل</button>` : ''}${edit && staff && p.partner_id && p.partner_ref ? ` <button class="btn sm" data-act="dlSync" data-id="${p.id}" title="ابعت آخر تعديل لشركة التوصيل">📤 للشركة</button>` : ''}`}];
   return head(closedMode ? (mer ? 'طرودي المكتملة' : 'الطلبات المكتملة') : mer ? 'طرودي' : 'الطرود',
       closedMode ? `${total} طلب مكتمل ومسكّر بالفلتر الحالي — ما بتظهر بالطرود النشطة ولا بعدّادات الملخص` : `${total} طرد بالفلتر الحالي`,
       `${edit ? '<button class="btn" data-act="dlScan">▦ قراءة بالباركود</button>' : ''}${edit || mer ? '<button class="btn" data-act="dlImport">⇪ استيراد</button>' : ''}${role !== 'viewer' ? '<button class="btn pri" data-act="dlNew">+ طرد جديد</button>' : ''}`) +
@@ -911,6 +911,18 @@ Object.assign(A, {
   dlGoF: id => goList(JSON.parse(id)),
   dlGoClosed: () => { LS.mode = 'closed'; LS.cl.f = {...emptyF(), preset: dashF.preset, ...(dashF.merchant ? {merchant: [dashF.merchant]} : {})}; LS.cl.page = 0; LS.sel.clear(); LS.allSel = false; K.ui.view = R() === 'merchant' ? 'dlvmclosed' : 'dlvclosed'; rer(); },
   dlNew: async () => { if (!ST.dlv.prices) await loadPrices(); parcelForm(null); },
+  dlSync: async (id, el) => {
+    const [p] = await db.q('dlv_parcels', {eq: {id}});
+    if (!p?.partner_id || !p?.partner_ref) return toast('الطرد مش مبعوت لشركة توصيل', true);
+    if (!confirm(`نبعت معلومات الطرد ${p.number} الحالية لشركة التوصيل (رقمهم ${p.partner_ref})؟`)) return;
+    if (el) el.disabled = true;
+    try {
+      const r = await db.fn('partner-push', {partner_id: p.partner_id, parcel_ids: [p.id], action: 'sync', zone_changed: false});
+      if (r?.error) throw new Error(r.error);
+      toast(r.mode === 'recreated' ? `انبعت للشركة طرد جديد برقم ${r.ref} بدل ${r.old}. اطبع البوليصة من جديد 🖨️` : 'التعديل وصل لشركة التوصيل ✅');
+      rer();
+    } catch (x) { toast('⚠️ ما وصل للشركة: ' + K.arabicErr(x), true); } finally { if (el) el.disabled = false; }
+  },
   dlEdit: async id => { closeM(); if (!ST.dlv.prices) await loadPrices(); const [p] = await db.q('dlv_parcels', {eq: {id}}); parcelForm(p); },
   dlInfo: id => parcelInfo(id),
   dlParse: () => quickParse($('#dlPaste')?.value),
