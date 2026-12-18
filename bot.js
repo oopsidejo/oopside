@@ -372,6 +372,11 @@ async function vSettings() {
     <div class="sec card"><h2>الطلبات</h2>
       <label>متى الطلب بيعتبر مؤكد<select name="order_flow"><option value="direct" ${s.order_flow !== 'ask' ? 'selected' : ''}>أول ما يبعت المنتج والرقم والعنوان (بدون سؤال)</option><option value="ask" ${s.order_flow === 'ask' ? 'selected' : ''}>بعد ما البوت يبعت ملخص والزبون يحكي «تمام»</option></select></label>
       <label>رسالة تأكيد الطلب للزبون<textarea name="order_reply" rows="5">${esc(s.order_reply)}</textarea><span class="hint">{items} المنتجات والأسعار، {fee} التوصيل، {total} المجموع، {no} رقم الطلب، {name} الاسم. الأرقام بيحطها النظام، مش البوت.</span></label></div>
+    <div class="sec card"><h2>التذكير لما الزبون ما يرد</h2>
+      <label class="switch"><input type="checkbox" name="followup_on" ${s.followup_on ? 'checked' : ''}> شغّال</label>
+      <div class="grid2"><label>بعد قديش من آخر رد للبوت (دقائق)<input name="followup_after_min" type="number" min="10" value="${N(s.followup_after_min) || 60}"></label>
+        <label>كم مرة بالكثير لنفس الزبون<input name="followup_max" type="number" min="1" max="5" value="${N(s.followup_max) || 2}"></label></div>
+      <label>رسالة التذكير<textarea name="followup_msg" rows="3">${esc(s.followup_msg)}</textarea><span class="hint">بتنبعت بس خلال 24 ساعة من آخر رسالة للزبون (شرط ميتا)، وبتوقف أول ما يرد أو يطلب</span></label></div>
     <div class="sec card"><h2>التوصيل والتأكيد</h2>
       <label>أسعار التوصيل (كل سطر: المدينة = السعر)<textarea name="fees" rows="6" dir="rtl">${esc(fees)}</textarea></label>
       <label class="switch"><input type="checkbox" name="confirm_notify" ${s.confirm_notify ? 'checked' : ''}> ابعت رسالة للزبون لما الطلب يتأكد من المراجعة</label>
@@ -517,6 +522,7 @@ document.addEventListener('submit', async e => {
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
       provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
+      followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
       delivery_fees: fees, confirm_notify: val(f, 'confirm_notify'), confirm_msg: val(f, 'confirm_msg'),
       fn_url: String(CFG.url || '').replace(/\/$/, '') + '/functions/v1/bot-agent', updated_at: new Date().toISOString()};
     try {
