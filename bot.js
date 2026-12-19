@@ -526,10 +526,11 @@ const A = {
       const when = t => t ? ago(t) : '—';
       modal('فحص ربط الصفحات', `<div class="m" style="margin-bottom:8px">${r.bad ? `⚠️ ${r.bad} صفحة فيها مشكلة` : '✅ كل الصفحات مربوطة وشغّالة'}</div>
         <table class="tbl" style="width:100%"><tr><th>الصفحة</th><th>ماسنجر</th><th>آخر رسالة</th><th>إنستا</th><th>آخر رسالة</th></tr>
-        ${r.pages.map(p => `<tr><td><b>${esc(p.page)}</b></td><td>${esc(p.fb)}</td><td>${when(p.last_fb)}</td><td>${esc(p.ig)}${p.ig_user ? ' @' + esc(p.ig_user) : ''}</td><td>${when(p.last_ig)}</td></tr>`).join('')}</table>
+        ${r.pages.map(p => `<tr><td><b>${esc(p.page)}</b></td><td>${esc(p.fb)}${/مش مشتركة/.test(p.fb) ? ` <button type="button" class="btn sm pri" data-act="subPage" data-id="${esc(p.page_id)}">اشترك</button>` : ''}</td><td>${when(p.last_fb)}</td><td>${esc(p.ig)}${p.ig_user ? ' @' + esc(p.ig_user) : ''}</td><td>${when(p.last_ig)}</td></tr>`).join('')}</table>
         <p class="hint" style="margin-top:8px">البوت بيعمل هالفحص لحاله كل يوم الساعة 10 الصبح، وإذا في صفحة فاصلة بيبعت رسالة على جروب الموظفات.</p>`, null);
     } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = '🩺 فحص الربط'; }
   },
+  subPage: async (id, el) => { el.disabled = true; try { await fn({action: 'subscribe', page_id: id}); toast('✅ الصفحة صارت مشتركة بالرسائل'); el.textContent = '✅'; } catch (e) { toast(errMsg(e), true); el.disabled = false; } },
   syncPages: async (_, el) => { el.disabled = true; el.textContent = '🔄 بيجيب الصفحات…'; try { pagesCache = await fn({action: 'pages'}); toast(`لقى ${pagesCache.pages.length} صفحة`); render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; el.textContent = '🔄 مزامنة كل الصفحات'; } },
   linkIg: async (pid, el) => {
     const tok = prompt('الصق توكن الإنستا (بيبلّش بـ IG) من: تطبيق Saber ← Instagram ← API setup with Instagram login ← Generate token');
