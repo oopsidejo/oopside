@@ -34,7 +34,7 @@ async function fn(body) {
 }
 
 /* ================= الحالة ================= */
-const S = {me: null, tab: 'orders', set: {}, pages: [], products: [], ordF: 'review', ordQ: '', convQ: '', stats: {}, chat: [], wa: {}};
+const S = {me: null, tab: 'orders', set: {}, pages: [], products: [], ordF: 'review', ordQ: '', convQ: '', convPg: '', convSt: '', stats: {}, chat: [], wa: {}};
 const can = () => S.me?.perm === 'edit';
 
 /* ================= نوافذ ================= */
@@ -192,10 +192,18 @@ function orderForm(o, title, save) {
 
 /* ================= المحادثات ================= */
 async function vConvs() {
-  const list = await rpc('bot_convs', {q: S.convQ, lim: 80});
-  const st = c => c.bot_handoff ? pill('🙋 محوّلة لموظفة', 'warn') : c.bot_paused_until && Date.parse(c.bot_paused_until) > Date.now()
+  const list = await rpc('bot_convs', {q: S.convQ, lim: 120, pg: S.convPg || null, st: S.convSt || null});
+  const waiting = c => c.bot_handoff && c.last_dir === 'in';
+  const st = c => c.bot_handoff ? pill(waiting(c) ? '⏰ محوّلة ومستني رد ' + ago(c.last_at).replace('قبل ', '') : '🙋 محوّلة لموظفة', 'warn') : c.bot_paused_until && Date.parse(c.bot_paused_until) > Date.now()
     ? pill(Date.parse(c.bot_paused_until) - Date.now() > 864e5 * 30 ? '⛔ موقف نهائي' : '⏸ موقف لحد ' + new Date(c.bot_paused_until).toLocaleTimeString('ar-JO', {hour: '2-digit', minute: '2-digit'}), 'info') : pill('🤖 البوت شغّال', 'good');
-  return `<div class="head"><h1>المحادثات</h1><span class="m">آخر 7 أيام، على الصفحات اللي البوت شغّال عليها</span><span class="sp"></span><input id="convQ" placeholder="بحث" value="${esc(S.convQ)}" style="width:180px"></div>
+  const pages = (S.pages || []).filter(p => p.enabled);
+  const sel = (id, cur, opts) => `<select id="${id}" style="width:auto;margin:0">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const nWait = list.filter(waiting).length;
+  return `<div class="head"><h1>المحادثات</h1><span class="m">آخر 7 أيام</span><span class="sp"></span>
+      ${sel('convPg', S.convPg, [['', 'كل الصفحات'], ...pages.map(p => [p.page_id, p.name || p.page_id])])}
+      ${sel('convSt', S.convSt, [['', 'كل الحالات'], ['handoff', '🙋 محوّلة لموظفة'], ['bot', '🤖 البوت شغّال'], ['paused', '⏸ موقفة'], ['order', '🛒 فيها طلب']])}
+      <input id="convQ" placeholder="بحث" value="${esc(S.convQ)}" style="width:160px"></div>
+    ${nWait ? `<div class="card" style="background:#fff7e6;border-color:#f5c36b;margin-bottom:10px">⏰ <b>${nWait}</b> زبون محوّل لموظفة وآخر رسالة منه، يعني لسا ما حدا رد عليه.</div>` : ''}
     <div class="convs">${list.map(c => `<div class="conv" data-act="openConv" data-id="${c.id}">
       <div class="c1"><div><b>${esc(c.customer || 'زبون')}</b> <small class="m">${esc(c.channel || '')} · ${esc(c.page_name || '')}</small></div><div class="m">${esc(plain(c.last_text))}</div></div>
       <div style="text-align:left">${st(c)}${c.order_no ? '<br>' + pill('🛒 #' + c.order_no, 'info') : ''}<br><small class="m">${ago(c.last_at)}</small></div></div>`).join('') || '<div class="empty card">ما في محادثات لسا. تأكد إنه البوت شغّال على صفحة من «الصفحات».</div>'}</div>`;
@@ -409,6 +417,7 @@ async function vSettings() {
         <label>جروب التوصيل (البوت بيبعت «زبون بستنى طلبه» مرة وحدة باليوم لكل زبون)<select id="waGroup4"><option value="">نفس جروب الموظفات</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_delivery_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
         <label>جروب الأسئلة (البوت بيسأل والبنات بيردّوا Reply)<select id="waGroup3"><option value="">نفس جروب الموظفات</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_questions_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
         <label>إذا ما حدا جاوب السؤال، حوّل لموظفة بعد (دقائق)<input type="number" id="askWait" min="2" max="120" value="${s.ask_wait_min ?? 10}"></label>
+        <label>ذكّر البنات إذا زبون محوّل ما انرد عليه بعد (دقائق، 0 = بدون)<input type="number" id="handoffAlert" min="0" max="240" value="${s.handoff_alert_min ?? 20}"></label>
         <label>الأرقام المسموح إلها تعلّم البوت وتنزّل منتجات من الجروب<input id="waAdmins" dir="ltr" placeholder="0790000000, 0780000000" value="${esc(s.wa_admins || '')}"><span class="hint">فاضي = أي حدا بجروب الأسئلة</span></label>
         <label>المنتجات والتعليمات الجديدة من الجروب بتنزل على صفحة<select id="waProdPage"><option value="">كل الصفحات</option>${(S.pages || []).filter(p => p.enabled).map(p => `<option value="${esc(p.page_id)}" ${p.page_id === s.wa_products_page ? 'selected' : ''}>${esc(p.name || p.page_id)}</option>`).join('')}</select></label>
         <label class="switch" style="margin-top:6px"><input type="checkbox" id="reviewOn" ${s.review_on !== false ? 'checked' : ''}> البوت يراجع أخطائه كل يوم (11 بالليل) ويبعت ملاحظات قليلة على جروب الأسئلة</label>
@@ -550,7 +559,7 @@ const A = {
   // الإعدادات
   reviewNow: async (_, el) => { el.disabled = true; try { const r = await fn({action: 'review'}); toast(r.notes ? `انبعت ${r.notes} ملاحظات على جروب الأسئلة` : 'ما لقيت أخطاء من آخر مراجعة 👌'); } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; } },
   saveGroup: async () => { const g = $('#waGroup').value, g2 = $('#waGroup2')?.value || '', g3 = $('#waGroup3')?.value || '', g4 = $('#waGroup4')?.value || '', nm = id => S.wa.groups.find(x => x.id === id)?.name || null;
-    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: nm(g), wa_handoff_group_id: g2 || null, wa_handoff_group_name: nm(g2), wa_questions_group_id: g3 || null, wa_questions_group_name: nm(g3), wa_delivery_group_id: g4 || null, wa_delivery_group_name: nm(g4), ask_wait_min: Math.max(2, Math.min(120, +($('#askWait')?.value || 10))), wa_admins: ($('#waAdmins')?.value || '').trim(), wa_products_page: $('#waProdPage')?.value || null, review_on: !!$('#reviewOn')?.checked, review_max: Math.max(1, Math.min(5, +($('#reviewMax')?.value || 3)))}).eq('id', 1);
+    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: nm(g), wa_handoff_group_id: g2 || null, wa_handoff_group_name: nm(g2), wa_questions_group_id: g3 || null, wa_questions_group_name: nm(g3), wa_delivery_group_id: g4 || null, wa_delivery_group_name: nm(g4), ask_wait_min: Math.max(2, Math.min(120, +($('#askWait')?.value || 10))), wa_admins: ($('#waAdmins')?.value || '').trim(), wa_products_page: $('#waProdPage')?.value || null, review_on: !!$('#reviewOn')?.checked, handoff_alert_min: Math.max(0, Math.min(240, +($('#handoffAlert')?.value ?? 20))), review_max: Math.max(1, Math.min(5, +($('#reviewMax')?.value || 3)))}).eq('id', 1);
     if (error) return toast(error.message, true); toast('انحفظت الجروبات'); },
   bridgeTok: async () => { const t = await rpc('bot_bridge_token', {renew: false});
     modal('🔑 رمز برنامج الواتساب', `<p class="m" style="margin-top:0">حطه بملف <b>config.json</b> تبع البرنامج. لا تعطيه لحدا.</p><input readonly value="${esc(t)}" dir="ltr" onclick="this.select()"><div class="row" style="margin-top:10px"><button type="button" class="btn sm" data-act="copyTok">نسخ</button><button type="button" class="btn sm dng" data-act="renewTok">رمز جديد (القديم بيوقف)</button></div>`); },
@@ -586,6 +595,7 @@ document.addEventListener('change', async e => {
 });
 let qT;
 document.addEventListener('input', e => {
+  if (e.target.id === 'convPg' || e.target.id === 'convSt') { S[e.target.id] = e.target.value; render(true); return; }
   if (e.target.id === 'ordQ' || e.target.id === 'convQ') { clearTimeout(qT); qT = setTimeout(() => { S[e.target.id] = e.target.value.trim(); render(true).then(() => { const i = $('#' + e.target.id); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 450); }
 });
 document.addEventListener('submit', async e => {
