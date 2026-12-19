@@ -533,7 +533,7 @@ const A = {
   subPage: async (id, el) => { el.disabled = true; try { await fn({action: 'subscribe', page_id: id}); toast('✅ الصفحة صارت مشتركة بالرسائل'); el.textContent = '✅'; } catch (e) { toast(errMsg(e), true); el.disabled = false; } },
   syncPages: async (_, el) => { el.disabled = true; el.textContent = '🔄 بيجيب الصفحات…'; try { pagesCache = await fn({action: 'pages'}); toast(`لقى ${pagesCache.pages.length} صفحة`); render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; el.textContent = '🔄 مزامنة كل الصفحات'; } },
   linkIg: async (pid, el) => {
-    const tok = prompt('الصق توكن الإنستا (بيبلّش بـ IG) من: تطبيق Saber ← Instagram ← API setup with Instagram login ← Generate token');
+    const tok = prompt('الصق توكن الإنستا (بيبلّش بـ IG أو EAA) من: تطبيق Saber ← Instagram ← API setup ← إنشاء رمز');
     if (!tok) return;
     el.disabled = true;
     try { const r = await fn({action: 'link_ig', token: tok.trim(), page_id: pid || null}); toast(`انربط @${r.username}${r.page ? ' مع ' + r.page : ''}` + (r.subscribed ? ' ✅' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed); }
