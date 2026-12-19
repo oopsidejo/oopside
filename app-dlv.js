@@ -917,7 +917,10 @@ Object.assign(A, {
     if (!confirm(`نبعت معلومات الطرد ${p.number} الحالية لشركة التوصيل (رقمهم ${p.partner_ref})؟`)) return;
     if (el) el.disabled = true;
     try {
-      const r = await db.fn('partner-push', {partner_id: p.partner_id, parcel_ids: [p.id], action: 'sync', zone_changed: false});
+      let r = await db.fn('partner-push', {partner_id: p.partner_id, parcel_ids: [p.id], action: 'sync', zone_changed: false}).catch(e => ({error: e.message || String(e)}));
+      if (r?.error && /استلمت الطرد|بالمعالجة/.test(r.error)
+          && confirm(`الشركة رفضت التعديل (الطرد ${p.partner_ref} عندهم بالمعالجة أو ملغي).\n\nإذا إنت لغيته عندهم بإيدك وبدك يطلع من جديد، اضغط «موافق» ومنبعته كطرد جديد برقم جديد.\nإذا الطرد لسا ماشي عندهم، اضغط «إلغاء» واتصل فيهم.`))
+        r = await db.fn('partner-push', {partner_id: p.partner_id, parcel_ids: [p.id], action: 'sync', force_new: true});
       if (r?.error) throw new Error(r.error);
       toast(r.mode === 'recreated' ? `انبعت للشركة طرد جديد برقم ${r.ref} بدل ${r.old}. اطبع البوليصة من جديد 🖨️` : 'التعديل وصل لشركة التوصيل ✅');
       rer();
