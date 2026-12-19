@@ -93,7 +93,9 @@ async function loadBase() {
 async function loadStats() { try { S.stats = await rpc('bot_stats'); } catch { S.stats = {}; } }
 
 /* ================= الهيكل ================= */
-const TABS = () => [['orders', 'الطلبات', N(S.stats.review)], ['convs', 'المحادثات'], ...(can() ? [['products', 'المنتجات'], ['learn', 'التعلّم والتجربة', N(S.stats.lessons_pending)], ['pages', 'الصفحات'], ['settings', 'الإعدادات']] : [])];
+const has = r => can() || (S.me?.roles || []).includes(r);
+const TABS = () => [has('orders') && ['orders', 'الطلبات', N(S.stats.review)], has('chats') && ['convs', 'المحادثات'], has('ads') && ['ads', '📊 الإعلانات'],
+  has('products') && ['products', 'المنتجات'], has('learn') && ['learn', 'التعلّم والتجربة', N(S.stats.lessons_pending)], has('pages') && ['pages', 'الصفحات'], has('settings') && ['settings', 'الإعدادات']].filter(Boolean);
 function drawTop() {
   const on = S.set.enabled, wa = S.stats.wa?.status;
   $('#topStatus').innerHTML = (can() ? `<button class="pill ${on ? 'on' : 'off'}" data-act="toggleBot" title="اضغط للتغيير">${on ? '● البوت شغّال' : '● البوت موقف'}</button>` : `<span class="pill ${on ? 'on' : 'off'}">${on ? '● البوت شغّال' : '● البوت موقف'}</span>`) +
@@ -104,7 +106,8 @@ async function render(quiet) {
   drawTop();
   const v = $('#view');
   if (!quiet) v.innerHTML = '<div class="empty"><div class="spin"></div></div>';
-  try { v.innerHTML = await ({orders: vOrders, convs: vConvs, products: vProducts, learn: vLearn, pages: vPages, settings: vSettings}[S.tab] || vOrders)(); }
+  if (!TABS().some(t => t[0] === S.tab)) S.tab = TABS()[0]?.[0] || 'orders';
+  try { v.innerHTML = await ({orders: vOrders, convs: vConvs, ads: vAds, products: vProducts, learn: vLearn, pages: vPages, settings: vSettings}[S.tab] || vOrders)(); }
   catch (e) { v.innerHTML = `<div class="card err">${esc(errMsg(e))}</div>`; }
   afterRender();
 }
@@ -242,7 +245,7 @@ async function vProducts() {
   S.products = (await sb.from('bot_products').select('*').order('sort').order('name')).data || [];
   return `<div class="head"><h1>المنتجات</h1><span class="m">البوت ما بيحكي غير اللي مكتوب هون. أي سعر أو معلومة مش هون، بيحوّل لموظفة.</span><span class="sp"></span><button class="btn pri" data-act="prod">+ منتج</button></div>
     <div class="list">${S.products.map(p => `<div class="item">${p.images?.[0] ? `<img src="${esc(p.images[0])}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">` : ''}<div class="c1"><b>${esc(p.name)}</b> ${p.available ? '' : pill('خلص', 'bad')}
-      <div><b>${jd(p.price)}</b>${p.old_price ? ` <s class="m">${jd(p.old_price)}</s>` : ''}${p.offers ? ` · <span class="m">عروض: ${esc(p.offers)}</span>` : ''}</div>
+      <div><b>${jd(p.price)}</b>${p.old_price ? ` <s class="m">${jd(p.old_price)}</s>` : ''}${p.cost != null ? ` · <small class="m">الكلفة ${jd(p.cost)}</small>` : ` · <small class="err">ناقص: الكلفة</small>`}${p.offers ? ` · <span class="m">عروض: ${esc(p.offers)}</span>` : ''}</div>
       <small class="m">${esc((p.info || '').slice(0, 140))}${(p.info || '').length > 140 ? '…' : ''}</small>
       ${p.info && p.faq ? '' : `<br><small class="err">${!p.info ? 'ناقص: المعلومات. ' : ''}${!p.faq ? 'ناقص: الأسئلة المتكررة.' : ''}</small>`}</div>
       <button class="btn sm" data-act="prod" data-id="${p.id}">تعديل</button></div>`).join('') || '<div class="empty card">ضيف منتجاتك (الـ20 صنف). كل ما كتبت معلومات وأسئلة أكثر، البوت بيرد أحسن.</div>'}</div>`;
@@ -253,7 +256,8 @@ function prodForm(id) {
       <label>اسم المنتج<input name="name" value="${esc(p.name)}" required></label>
       <label>أسماء ثانية بيحكيها الزباين<input name="aliases" value="${esc(p.aliases)}" placeholder="مفصولة بفاصلة"></label>
       <label>السعر (د.أ)<input name="price" type="number" step="0.01" value="${p.price ?? ''}" required></label>
-      <label>السعر قبل الخصم<input name="old_price" type="number" step="0.01" value="${p.old_price ?? ''}"></label></div>
+      <label>السعر قبل الخصم<input name="old_price" type="number" step="0.01" value="${p.old_price ?? ''}"></label>
+      <label>كلفة الحبة عليك (د.أ)<input name="cost" type="number" step="0.01" value="${p.cost ?? ''}" placeholder="للربح بتقرير الإعلانات"></label></div>
     <label>العروض<input name="offers" value="${esc(p.offers)}" placeholder="مثال: حبتين بـ 25، ثلاث حبات بـ 35"><span class="hint">اكتب العرض مع رقم السعر الكلي بالزبط، البوت ما بيقبل أي سعر مش مكتوب.</span></label>
     <label>معلومات المنتج<textarea name="info" rows="5" placeholder="المزايا، المقاسات، الألوان، طريقة الاستخدام، لمين مناسب…">${esc(p.info)}</textarea></label>
     <label>أسئلة متكررة وجوابها<textarea name="faq" rows="5" placeholder="س: كم بيدوم الشحن؟&#10;ج: …">${esc(p.faq)}</textarea></label>
@@ -263,7 +267,7 @@ function prodForm(id) {
       <label style="width:110px">الترتيب<input name="sort" type="number" value="${N(p.sort)}"></label></div>
     ${p.id ? `<button type="button" class="btn sm dng" data-act="prodDel" data-id="${p.id}">حذف المنتج</button>` : ''}`, async f => {
     const row = {name: val(f, 'name'), aliases: val(f, 'aliases'), price: N(val(f, 'price')), old_price: val(f, 'old_price') ? N(val(f, 'old_price')) : null,
-      offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'), available: val(f, 'available'), sort: N(val(f, 'sort')),
+      offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'), available: val(f, 'available'), sort: N(val(f, 'sort')), cost: val(f, 'cost') === '' ? null : N(val(f, 'cost')),
       images: $$('#pImgs [data-url]').map(x => x.dataset.url), updated_at: new Date().toISOString()};
     const r = p.id ? await sb.from('bot_products').update(row).eq('id', p.id) : await sb.from('bot_products').insert(row);
     if (r.error) throw r.error; toast('انحفظ'); render();
@@ -365,6 +369,7 @@ async function vSettings() {
   const online = wa?.seen_at && Date.now() - Date.parse(wa.seen_at) < 120000;
   const fees = Object.entries(s.delivery_fees || {}).map(([c, f]) => `${c} = ${f}`).join('\n');
   if (online && wa.status === 'qr' && wa.qr) afterFns.push(() => drawQr().catch(() => {}));
+  if (can()) afterFns.push(() => drawStaff().catch(() => {}));
   return `<form id="sform">
     <div class="sec card"><h2>البوت</h2>
       <label class="switch"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}> البوت شغّال</label>
@@ -424,7 +429,26 @@ async function vSettings() {
         <label>أكثر عدد ملاحظات باليوم<input type="number" id="reviewMax" min="1" max="5" value="${s.review_max ?? 3}"></label>
         <div class="row"><button class="btn sm pri" data-act="saveGroup">حفظ الجروبات</button><button class="btn sm" data-act="reviewNow">🔍 راجع أخطاء البوت هلأ</button></div>` : `<p class="m">${s.wa_group_name ? 'الجروب: ' + esc(s.wa_group_name) : 'بعد ما البرنامج يتصل، الجروبات بتطلع هون.'}</p>`}
       ${S.me.admin ? `<div style="margin-top:12px"><button class="btn sm" data-act="bridgeTok">🔑 رمز البرنامج</button> <a class="btn sm" href="wa-bridge.zip" download>⬇ تنزيل البرنامج</a></div>` : ''}
-    </div>`;
+    </div>
+    ${can() ? `<div class="sec card"><h2>📊 الإعلانات</h2>
+      <div class="grid2"><label>حد كلفة الطلب<select id="cpaMode"><option value="fixed" ${s.cpa_mode !== 'pct' ? 'selected' : ''}>مبلغ ثابت للطلب</option><option value="pct" ${s.cpa_mode === 'pct' ? 'selected' : ''}>نسبة من قيمة الطلب</option></select></label>
+        <label>المبلغ (د.أ)<input id="cpaMax" type="number" step="0.1" value="${s.cpa_max ?? 2}"></label>
+        <label>أو النسبة (%)<input id="cpaPct" type="number" step="1" value="${s.cpa_pct ?? 20}"></label>
+        <label>جروب تقرير الإعلانات<select id="waGroup5"><option value="">نفس جروب الموظفات</option>${(wa?.groups || []).map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_ads_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label></div>
+      <label class="switch"><input type="checkbox" id="adsRep" ${s.ads_report_on !== false ? 'checked' : ''}> تقرير الإعلانات كل يوم 9:30 الصبح (عن مبارح)</label>
+      <div class="row"><button type="button" class="btn sm pri" data-act="saveAdsSet">حفظ</button><button type="button" class="btn sm" data-act="adsTest">ابعت تقرير مبارح هلأ</button></div></div>
+    <div class="sec card"><h2>👥 صلاحيات الموظفين على البوت</h2><div id="staffBox"><div class="spin"></div></div>
+      <p class="hint">الموظفين بينضافوا من النظام الرئيسي (المستخدمين). هون بتحدد شو كل واحد بيشوف ويعمل بشاشة البوت.</p></div>` : ''}`;
+}
+async function drawStaff() {
+  const box = $('#staffBox'); if (!box) return;
+  const list = await rpc('bot_staff_list').catch(e => { box.innerHTML = `<small class="err">${esc(errMsg(e))}</small>`; return null; });
+  if (!list) return;
+  const R = [['admin', 'مدير (كل إشي)'], ['orders', 'الطلبات'], ['chats', 'المحادثات'], ['ads', 'الإعلانات'], ['products', 'المنتجات'], ['learn', 'التعلّم'], ['pages', 'الصفحات'], ['settings', 'الإعدادات']];
+  box.innerHTML = `<div style="overflow:auto"><table class="tbl" style="width:100%"><tr><th>الموظف</th>${R.map(r => `<th><small>${r[1]}</small></th>`).join('')}<th></th></tr>
+    ${list.map(u => `<tr><td><b>${esc(u.name || '—')}</b><br><small class="m">${esc(u.role || '')}</small></td>
+      ${R.map(([k]) => `<td style="text-align:center"><input type="checkbox" data-staff="${u.id}" value="${k}" ${(u.roles || []).includes(k) ? 'checked' : ''} ${u.role === 'مدير عام' ? 'disabled' : ''}></td>`).join('')}
+      <td>${u.role === 'مدير عام' ? '<small class="m">مدير عام</small>' : `<button type="button" class="btn sm" data-act="staffSave" data-id="${u.id}">حفظ</button>`}</td></tr>`).join('')}</table></div>`;
 }
 async function drawQr() {
   const box = $('#qrBox'); if (!box || !S.wa.qr) return;
@@ -435,9 +459,71 @@ async function drawQr() {
 }
 const listOf = v => String(v || '').split(/[،,]/).map(x => x.trim()).filter(Boolean);
 
+
+/* ================= الإعلانات والمبيعات ================= */
+const today = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+const dayAdd = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const usd = v => '$' + (Math.round(N(v) * 100) / 100);
+const n2 = v => v == null ? '—' : (Math.round(N(v) * 100) / 100);
+async function vAds() {
+  S.adsFrom ||= today(); S.adsTo ||= S.adsFrom;
+  const R = S.adsR = await fn({action: 'ads_report', from: S.adsFrom, to: S.adsTo});
+  const t = R.total, set = R.settings || {};
+  const tgt = set.cpa_mode === 'pct' ? `${n2(set.cpa_pct)}% من قيمة الطلب` : `${n2(set.cpa_max)} د للطلب`;
+  const quick = [['اليوم', today(), today()], ['مبارح', dayAdd(today(), -1), dayAdd(today(), -1)], ['آخر 7 أيام', dayAdd(today(), -6), today()], ['آخر 30 يوم', dayAdd(today(), -29), today()]];
+  const live = (R.live || []).map(a => a.error ? `<div class="card err">⚠️ ${esc(a.name)}: ${esc(a.error)}</div>` :
+    `<div class="card" style="flex:1;min-width:220px"><div class="row"><b>💳 ${esc(a.name)}</b><span class="sp"></span>${a.status === 1 ? pill('شغّال', 'good') : pill('⚠️ الحساب مش شغّال', 'bad')}</div>
+      <div style="font-size:26px;font-weight:700;margin:6px 0">${usd(a.today)} <small class="m" style="font-size:13px">صرف اليوم لحد هلأ</small></div>
+      <small class="m">المستحق: ${usd(a.balance)} · المصروف الكلي: ${usd(a.spent_total)}${a.spend_cap ? ' · سقف الصرف: ' + usd(a.spend_cap) : ''}</small></div>`).join('');
+  const kpi = (l, v, sub = '') => `<div class="card" style="flex:1;min-width:130px"><small class="m">${l}</small><div style="font-size:20px;font-weight:700">${v}</div>${sub ? `<small class="m">${sub}</small>` : ''}</div>`;
+  const dec = x => `<span title="${esc(x.why)}">${x.d}</span> <small class="m">${esc(x.why)}</small>`;
+  const prodOpts = (sel) => `<option value="">— مش معروف</option>${(S.products.length ? S.products : []).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}`;
+  if (!S.products.length) S.products = (await sb.from('bot_products').select('id,name').order('name')).data || [];
+  return `<div class="head"><h1>📊 الإعلانات والمبيعات</h1><span class="sp"></span>
+      ${quick.map(([l, f, to]) => `<button class="btn sm ${S.adsFrom === f && S.adsTo === to ? 'pri' : ''}" data-act="adsRange" data-f="${f}" data-t="${to}">${l}</button>`).join('')}
+      <input type="date" id="adsFrom" value="${S.adsFrom}" style="width:auto;margin:0"> <span class="m">لـ</span> <input type="date" id="adsTo" value="${S.adsTo}" style="width:auto;margin:0"></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:10px">${live}</div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      ${kpi('الصرف', usd(t.spend), n2(t.spend_jd) + ' د')}${kpi('المحادثات من الإعلانات', t.convs)}${kpi('الطلبات', t.orders, t.cancelled ? t.cancelled + ' ملغي' : '')}
+      ${kpi('كلفة الطلب', t.cpa == null ? '—' : n2(t.cpa) + ' د', 'الحد: ' + tgt)}${kpi('الربح التقريبي', n2(t.profit) + ' د', 'المبيعات − الكلفة − الإعلانات')}
+      ${R.no_ad?.orders ? kpi('طلبات بدون إعلان', R.no_ad.orders, n2(R.no_ad.goods) + ' د') : ''}</div>
+    <div class="card"><h2>المنتجات</h2><div style="overflow:auto"><table class="tbl" style="width:100%"><tr><th>المنتج</th><th>الصرف</th><th>محادثات</th><th>طلبات</th><th>التحويل</th><th>كلفة الطلب</th><th>الربح</th><th>القرار</th><th></th></tr>
+      ${R.products.map((p, i) => `<tr><td><b>${esc(p.product)}</b> <small class="m">(${p.ads} إعلان)</small></td><td>${usd(p.spend)}</td><td>${p.convs}</td><td>${p.orders}${p.cancelled ? ` <small class="m">+${p.cancelled} ملغي</small>` : ''}</td>
+        <td>${p.convs ? Math.round(100 * p.orders / p.convs) + '%' : '—'}</td><td>${p.cpa == null ? '—' : n2(p.cpa) + ' د'}</td><td>${n2(p.profit)} د</td><td>${dec(p)}</td>
+        <td>${p.convs > p.orders ? `<button class="btn sm" data-act="adsWhy" data-id="${i}">ليش ما بيبيع؟</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="m">ما في صرف بهالفترة</td></tr>'}</table></div></div>
+    <div class="card"><h2>الإعلانات</h2><div style="overflow:auto"><table class="tbl" style="width:100%"><tr><th>الإعلان</th><th>المنتج</th><th>الحالة</th><th>الميزانية اليومية</th><th>الصرف</th><th>رسائل (ميتا)</th><th>محادثات</th><th>طلبات</th><th>كلفة الطلب</th><th>القرار</th></tr>
+      ${R.ads.map(a => `<tr><td><b>${esc(a.ad_id)}</b><br><small class="m">${esc(a.campaign || '')}</small></td>
+        <td><select data-admap="${esc(a.ad_id)}" style="width:auto;margin:0;max-width:170px">${prodOpts(a.product_id)}</select>${a.mapped ? '' : ' <small class="m" title="البوت عرفه من نص الإعلان">🤖</small>'}</td>
+        <td><small>${esc(a.status)}</small></td><td>${a.budget ? usd(a.budget) : '—'}</td><td>${usd(a.spend)}</td><td>${a.messages}</td><td>${a.convs}</td><td>${a.orders}${a.cancelled ? ` <small class="m">+${a.cancelled}✕</small>` : ''}</td>
+        <td>${a.cpa == null ? '—' : n2(a.cpa) + ' د'}</td><td>${dec(a)}</td></tr>`).join('') || '<tr><td colspan="10" class="m">ما في إعلانات صارفة بهالفترة</td></tr>'}</table></div>
+      <p class="hint">الصرف بالدولار (عملة الحساب)، وكلفة الطلب والربح بالدينار. 🤖 يعني البوت عرف المنتج من نص الإعلان، وإذا غلط غيّره من القائمة. البوت <b>بيقترح بس</b>، وما بيغيّر إشي بالإعلانات.</p></div>`;
+}
+
 /* ================= الأحداث ================= */
 const A = {
   logout: async () => { await sb.auth.signOut(); location.reload(); },
+  adsRange: (_, el) => { S.adsFrom = el.dataset.f; S.adsTo = el.dataset.t; render(); },
+  adsWhy: async (i, el) => {
+    const p = S.adsR?.products?.[N(i)]; if (!p) return;
+    el.disabled = true; el.textContent = '⏳ بيقرأ المحادثات…';
+    try {
+      const r = await fn({action: 'ads_why', ad_ids: p.ad_ids, from: S.adsFrom, to: S.adsTo, product: p.product});
+      modal('ليش «' + p.product + '» ما بيبيع؟', r.text ? `<p>${esc(r.text)}</p>` : `<p class="m">من ${r.total} محادثة، ${r.lost} ما طلبوا:</p>
+        ${(r.reasons || []).map(x => `<div class="row" style="margin:4px 0"><b style="min-width:48px">${Math.round(N(x.pct))}%</b><span>${esc(x.reason)}</span></div>`).join('')}
+        ${r.advice ? `<div class="card" style="margin-top:10px">💡 ${esc(r.advice)}</div>` : ''}`, null);
+    } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = 'ليش ما بيبيع؟'; }
+  },
+  saveAdsSet: async () => {
+    const {error} = await sb.from('bot_settings').update({cpa_mode: $('#cpaMode').value, cpa_max: N($('#cpaMax').value) || 2, cpa_pct: N($('#cpaPct').value) || 20,
+      ads_report_on: $('#adsRep').checked, wa_ads_group_id: $('#waGroup5')?.value || null,
+      wa_ads_group_name: (S.wa.groups || []).find(g => g.id === $('#waGroup5')?.value)?.name || null}).eq('id', 1);
+    if (error) return toast(errMsg(error), true); toast('انحفظت إعدادات الإعلانات');
+  },
+  adsTest: async (_, el) => { el.disabled = true; try { await fn({action: 'ads_daily_test'}); toast('انبعت تقرير مبارح على الواتساب'); } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; } },
+  staffSave: async (uid, el) => {
+    const roles = $$(`[data-staff="${uid}"]:checked`).map(x => x.value);
+    el.disabled = true; try { await rpc('bot_staff_set', {uid, roles}); toast('انحفظت الصلاحيات'); } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; }
+  },
   tab: id => { S.tab = id; $('#drawer').hidden = true; render(); },
   mclose: closeModal, dclose: () => { $('#drawer').hidden = true; },
   toggleBot: async () => {
@@ -575,6 +661,11 @@ document.addEventListener('click', async e => {
   try { await f(el.dataset.id, el); } catch (er) { toast(errMsg(er), true); }
 });
 document.addEventListener('change', async e => {
+  if (e.target.id === 'adsFrom' || e.target.id === 'adsTo') { S[e.target.id] = e.target.value; if (S.adsTo < S.adsFrom) S.adsTo = S.adsFrom; render(); return; }
+  if (e.target.dataset?.admap) {
+    const {error} = await sb.from('bot_ad_map').upsert({ad_id: e.target.dataset.admap, product_id: e.target.value || null, updated_at: new Date().toISOString()});
+    if (error) return toast(errMsg(error), true); toast('انحفظ المنتج لهالإعلان'); render(true); return;
+  }
   const t = e.target;
   if (t.id === 'pImgIn') { await uploadImgs([...t.files]); t.value = ''; return; }
   if (t.dataset.pgroup) {
