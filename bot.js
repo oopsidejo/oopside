@@ -322,7 +322,7 @@ async function vPages() {
   const saved = new Map(S.pages.map(p => [p.page_id, p]));
   const meta = pagesCache;
   const rows = (meta?.pages || S.pages.map(p => ({id: p.page_id, name: p.name, linked: true, assigned: true, bot: p}))).map(p => ({...p, bot: saved.get(p.id) || p.bot}));
-  return `<div class="head"><h1>الصفحات</h1><span class="sp"></span><button class="btn pri" data-act="syncPages">🔄 مزامنة كل الصفحات</button></div>
+  return `<div class="head"><h1>الصفحات</h1><span class="sp"></span><button class="btn" data-act="health">🩺 فحص الربط</button><button class="btn pri" data-act="syncPages">🔄 مزامنة كل الصفحات</button></div>
     <p class="m" style="margin-top:0">شغّل البوت على الصفحات اللي بدك. «تأكيد تلقائي» = الطلب بيتأكد وبيروح عالجروب بدون مراجعة.</p>
     ${meta?.errors?.length ? `<div class="card err" style="margin-bottom:10px"><small>${meta.errors.map(esc).join('<br>')}</small></div>` : ''}
     ${!meta ? '<div class="card m" style="margin-bottom:10px">اضغط «مزامنة» عشان تجيب كل صفحات البزنس، حتى اللي مش ظاهرة.</div>' : ''}
@@ -519,6 +519,17 @@ const A = {
   chatReset: () => { S.chat = []; $('#tmsgs').innerHTML = chatHtml(); },
   imgDel: (_, el) => el.closest('.imgT').remove(),
   // الصفحات
+  health: async (_, el) => {
+    el.disabled = true; el.textContent = '🩺 بيفحص…';
+    try {
+      const r = await fn({action: 'health'});
+      const when = t => t ? ago(t) : '—';
+      modal('فحص ربط الصفحات', `<div class="m" style="margin-bottom:8px">${r.bad ? `⚠️ ${r.bad} صفحة فيها مشكلة` : '✅ كل الصفحات مربوطة وشغّالة'}</div>
+        <table class="tbl" style="width:100%"><tr><th>الصفحة</th><th>ماسنجر</th><th>آخر رسالة</th><th>إنستا</th><th>آخر رسالة</th></tr>
+        ${r.pages.map(p => `<tr><td><b>${esc(p.page)}</b></td><td>${esc(p.fb)}</td><td>${when(p.last_fb)}</td><td>${esc(p.ig)}${p.ig_user ? ' @' + esc(p.ig_user) : ''}</td><td>${when(p.last_ig)}</td></tr>`).join('')}</table>
+        <p class="hint" style="margin-top:8px">البوت بيعمل هالفحص لحاله كل يوم الساعة 10 الصبح، وإذا في صفحة فاصلة بيبعت رسالة على جروب الموظفات.</p>`, null);
+    } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = '🩺 فحص الربط'; }
+  },
   syncPages: async (_, el) => { el.disabled = true; el.textContent = '🔄 بيجيب الصفحات…'; try { pagesCache = await fn({action: 'pages'}); toast(`لقى ${pagesCache.pages.length} صفحة`); render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; el.textContent = '🔄 مزامنة كل الصفحات'; } },
   linkIg: async (pid, el) => {
     const tok = prompt('الصق توكن الإنستا (بيبلّش بـ IG) من: تطبيق Saber ← Instagram ← API setup with Instagram login ← Generate token');
