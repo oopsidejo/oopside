@@ -527,7 +527,7 @@ const A = {
     try { const r = await fn({action: 'link_ig', token: tok.trim(), page_id: pid || null}); toast(`انربط @${r.username}${r.page ? ' مع ' + r.page : ''}` + (r.subscribed ? ' ✅' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed); }
     catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; }
   },
-  linkPage: async (id, el) => { el.disabled = true; try { const r = await fn({action: 'link_page', id}); toast(`انربطت ${r.name}` + (r.subscribed ? '' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed); pagesCache = await fn({action: 'pages'}); S.pages = (await sb.from('bot_pages').select('*').order('name')).data || []; render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; } },
+  linkPage: async (id, el) => { el.disabled = true; try { const r = await fn({action: 'link_page', id}); toast(`انربطت ${r.name}` + (r.via === 'Oopside' ? ' (⚠️ بتطبيق Oopside: البوت ما رح يقدر يرد على الزباين، لازم تعطيها لمستخدم نظام Saber)' : r.via === 'Saber' ? ' ✅' : '') + (r.subscribed ? '' : ' بس الاشتراك بالرسائل فشل: ' + (r.sub_error || '')), !r.subscribed || r.via === 'Oopside'); pagesCache = await fn({action: 'pages'}); S.pages = (await sb.from('bot_pages').select('*').order('name')).data || []; render(true); } catch (e) { toast(errMsg(e), true); el.disabled = false; } },
   pageCfg: (id, el) => {
     const p = S.pages.find(x => x.page_id === id) || {products: [], notes: ''};
     modal('إعدادات ' + (el.dataset.name || ''), `<label>تعليمات خاصة بهالصفحة<textarea name="notes" rows="4" placeholder="مثال: هالصفحة للعطور بس. الزباين أغلبهم بنات.">${esc(p.notes)}</textarea></label>
