@@ -381,6 +381,12 @@ async function vSettings() {
         <div class="row"><label style="flex:1">من<input name="hours_from" type="time" value="${String(s.hours_from || '09:00').slice(0, 5)}"></label><label style="flex:1">لـ<input name="hours_to" type="time" value="${String(s.hours_to || '23:00').slice(0, 5)}"></label></div></div>
       <label>حد يومي للردود<input name="daily_cap" type="number" value="${N(s.daily_cap)}"></label></div>
 
+    <div class="sec card"><h2>التعليقات على المنشورات</h2>
+      <label class="switch"><input type="checkbox" name="comment_reply_on" ${s.comment_reply_on !== false ? 'checked' : ''}> لما حدا يعلّق، البوت يبعتله رسالة خاصة على الماسنجر</label>
+      <span class="hint">رسالة وحدة لكل تعليق (هيك ميتا بتسمح). بيجاوب على التعليق وبيذكر السعر والعرض. التعليقات اللي مش اهتمام (منشن، إيموجي، مزح) بيتجاهلها. لما الزبون يرد بتصير محادثة عادية والبوت بيكمّل. تعليقات الإنستا لسا لأ.</span>
+      <label class="switch"><input type="checkbox" name="comment_public_on" ${s.comment_public_on !== false ? 'checked' : ''}> كمان يرد رد عام قصير على التعليق</label>
+      <label>نص الرد العام<input name="comment_public_text" value="${esc(s.comment_public_text ?? 'ردينا عليك عالخاص 🌹')}"></label></div>
+
     <div class="sec card"><h2>إيقاف البوت من المحادثة</h2>
       <div class="grid2"><label>كلمات الإيقاف<input name="pause_words" value="${esc((s.pause_words || []).join('، '))}"><span class="hint">لما موظفة تبعت رسالة فيها وحدة منهم، البوت بيسكت عن هالزبون. مفصولة بفاصلة</span></label>
         <label>مدة الإيقاف (دقائق)<input name="pause_minutes" type="number" value="${N(s.pause_minutes)}"></label>
@@ -751,7 +757,7 @@ document.addEventListener('submit', async e => {
     const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
-      ai_mode: val(f, 'ai_mode') || 'smart', provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      ai_mode: val(f, 'ai_mode') || 'smart', comment_reply_on: val(f, 'comment_reply_on'), comment_public_on: val(f, 'comment_public_on'), comment_public_text: val(f, 'comment_public_text'), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
