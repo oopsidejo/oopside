@@ -590,11 +590,12 @@ async function vAds() {
         <td>${p.convs ? Math.round(100 * p.orders / p.convs) + '%' : '—'}</td><td>${p.cpa == null ? '—' : n2(p.cpa) + ' د'}</td><td>${n2(p.profit)} د</td><td>${dec(p)}</td>
         <td>${p.convs > p.orders ? `<button class="btn sm" data-act="adsWhy" data-id="${i}">ليش ما بيبيع؟</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="m">ما في صرف بهالفترة</td></tr>'}</table></div></div>
     <div class="card"><div class="row"><h2 style="margin:0">الإعلانات</h2><span class="sp"></span>
-      ${[['on', 'الشغّالة', R.ads.filter(a => a.status === 'ACTIVE').length], ['off', 'الموقفة', R.ads.filter(a => a.status && a.status !== 'ACTIVE').length], ['unmapped', 'مش مربوطة', R.ads.filter(a => !a.mapped).length], ['all', 'الكل', R.ads.length]]
+      ${[['on', 'الشغّالة', R.ads.filter(a => a.status === 'ACTIVE').length], ['off', 'الموقفة', R.ads.filter(a => a.status && a.status !== 'ACTIVE').length], ['unknown', '❓ بدون منتج', R.ads.filter(a => !a.product_id).length], ['guess', '🤖 البوت خمّن', R.ads.filter(a => !a.mapped && a.product_id).length], ['all', 'الكل', R.ads.length]]
         .map(([k, l, c]) => `<button class="btn sm ${(S.adsF || defF) === k ? 'pri' : ''}" data-act="adsF" data-id="${k}">${l} <small>(${c})</small></button>`).join('')}</div>
+      ${S.adsF === 'guess' && R.ads.some(a => !a.mapped && a.product_id) ? `<p class="hint" style="margin:8px 0">🤖 هدول البوت عرف منتجهم لحاله من نص الإعلان، وهو شغّال عليهم. إذا كلهم صح اضغط <button class="btn sm ok" data-act="adsFixGuess">✅ ثبّت كل التخمينات</button>، وإذا في واحد غلط غيّره من القائمة.</p>` : ''}
       ${(R.live || []).some(a => a.ads_error) ? `<p class="err">⚠️ ما قدرنا نجيب حالة الإعلانات من ميتا: ${esc((R.live || []).find(a => a.ads_error).ads_error)}</p>` : ''}
       <div style="overflow:auto"><table class="tbl" style="width:100%"><tr><th>الإعلان</th><th>المنتج</th><th>الحالة</th><th>الميزانية اليومية</th><th>الصرف</th><th>رسائل (ميتا)</th><th>محادثات</th><th>طلبات</th><th>كلفة الطلب</th><th>القرار</th></tr>
-      ${R.ads.filter(a => ({on: a.status === 'ACTIVE', off: a.status && a.status !== 'ACTIVE', unmapped: !a.mapped, all: true})[S.adsF || defF]).map(a => `<tr${a.status && a.status !== 'ACTIVE' ? ' style="opacity:.6"' : ''}><td><b>${esc(a.name || a.ad_id)}</b>${a.fresh ? ' <small class="pill good">جديد</small>' : ''}<br><small class="m">${esc(a.campaign || '')} · ${esc(a.ad_id)}</small></td>
+      ${R.ads.filter(a => ({on: a.status === 'ACTIVE', off: a.status && a.status !== 'ACTIVE', unknown: !a.product_id, guess: !a.mapped && !!a.product_id, unmapped: !a.product_id, all: true})[S.adsF || defF]).map(a => `<tr${a.status && a.status !== 'ACTIVE' ? ' style="opacity:.6"' : ''}><td><b>${esc(a.name || a.ad_id)}</b>${a.fresh ? ' <small class="pill good">جديد</small>' : ''}<br><small class="m">${esc(a.campaign || '')} · ${esc(a.ad_id)}</small></td>
         <td><select data-admap="${esc(a.ad_id)}" style="width:auto;margin:0;max-width:170px">${prodOpts(a.product_id)}</select>${a.mapped ? '' : ' <small class="m" title="البوت عرفه من نص الإعلان">🤖</small>'}</td>
         <td><small>${({ACTIVE: '🟢 شغّال', PAUSED: '⏸ موقف', ADSET_PAUSED: '⏸ المجموعة موقفة', CAMPAIGN_PAUSED: '⏸ الحملة موقفة', PENDING_REVIEW: '⏳ بالمراجعة', IN_PROCESS: '⏳ بالمعالجة', WITH_ISSUES: '⚠️ فيه مشكلة', DISAPPROVED: '⛔ مرفوض', PREAPPROVED: '⏳ موافقة مبدئية'})[a.status] || esc(a.status || '—')}</small></td><td>${a.budget ? usd(a.budget) : '—'}</td><td>${usd(a.spend)}</td><td>${a.messages}</td><td>${a.convs}</td><td title="${a.direct != null ? `${a.direct} من هالإعلان مباشرة + ${a.shared} من مبيعات المنتج الثانية (بدون رابط إعلان أو من إعلان ثاني) موزّعة حسب الصرف` : 'طلبات محادثات هالإعلان'}">${a.orders}${a.units > a.orders ? ` <small class="m">(${a.units} حبة)</small>` : ''}${a.shared ? `<br><small class="m">${a.direct} مباشر + ${a.shared}</small>` : ''}${a.cancelled ? ` <small class="m">+${a.cancelled}✕</small>` : ''}</td>
         <td>${a.cpa == null ? '—' : n2(a.cpa) + ' د'}</td><td>${dec(a)}</td></tr>`).join('') || '<tr><td colspan="10" class="m">ما في إعلانات صارفة بهالفترة</td></tr>'}</table></div>
@@ -604,6 +605,14 @@ async function vAds() {
 /* ================= الأحداث ================= */
 const A = {
   logout: async () => { await sb.auth.signOut(); location.reload(); },
+  adsFixGuess: async (_, el) => {
+    const list = (S.adsR?.ads || []).filter(a => !a.mapped && a.product_id);
+    if (!list.length || !confirm(`تثبّت منتج ${list.length} إعلان زي ما البوت خمّنه؟`)) return;
+    el.disabled = true;
+    const {error} = await sb.from('bot_ad_map').upsert(list.map(a => ({ad_id: a.ad_id, product_id: a.product_id, updated_at: new Date().toISOString()})));
+    if (error) { el.disabled = false; return toast(errMsg(error), true); }
+    list.forEach(a => a.mapped = true); toast(`انثبّتوا ${list.length} ✅`); S.adsUseCache = true; render();
+  },
   adsF: (k) => { S.adsF = k; S.adsUseCache = true; const y = scrollY; render().then(() => scrollTo(0, y)); },
   adsRange: (_, el) => { S.adsFrom = el.dataset.f; S.adsTo = el.dataset.t; render(); },
   adsWhy: async (i, el) => {
