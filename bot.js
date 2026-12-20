@@ -370,6 +370,7 @@ async function vSettings() {
   const fees = Object.entries(s.delivery_fees || {}).map(([c, f]) => `${c} = ${f}`).join('\n');
   if (online && wa.status === 'qr' && wa.qr) afterFns.push(() => drawQr().catch(() => {}));
   if (can()) afterFns.push(() => drawStaff().catch(() => {}));
+  afterFns.push(() => drawAiUse().catch(er => { const b = $('#aiUse'); if (b) b.innerHTML = `<p class="err">${esc(errMsg(er))}</p>`; }));
   return `<form id="sform">
     <div class="sec card"><h2>البوت</h2>
       <label class="switch"><input type="checkbox" name="enabled" ${s.enabled ? 'checked' : ''}> البوت شغّال</label>
@@ -386,13 +387,20 @@ async function vSettings() {
         <label>كلمات الرجوع<input name="resume_words" value="${esc((s.resume_words || []).join('، '))}"><span class="hint">ترجّع البوت يرد على هالزبون</span></label>
         <label>أي رد من موظفة بيوقفه (دقائق)<input name="human_pause_min" type="number" value="${N(s.human_pause_min)}"><span class="hint">0 = لأ، بس بالكلمات</span></label></div></div>
 
-    <div class="sec card"><h2>النموذج</h2>
+    <div class="sec card"><h2>مستوى الذكاء</h2>
+      <p class="hint">بتحدد مين بيرد على الزباين. الفرق بالسعر كبير، فاختار حسب الأهم عندك: الدقة ولا التوفير.</p>
+      <div class="aiopts">${AI_MODES.map(m => `<label class="aiopt ${(s.ai_mode || 'smart') === m.k ? 'on' : ''}"><input type="radio" name="ai_mode" value="${m.k}" ${(s.ai_mode || 'smart') === m.k ? 'checked' : ''}>
+        <b>${m.t}</b><span>${m.d}</span><small>${m.c}</small></label>`).join('')}</div>
+      <p class="hint">بيشتغل بس إذا الخدمة Claude (Anthropic). التغيير بيمشي من الرد الجاي.</p>
+      <div id="aiUse"><div class="spin"></div></div></div>
+
+    <details class="sec card"><summary><b>إعدادات متقدمة للنموذج</b> <span class="hint">(ما بدها تغيير عادةً)</span></summary>
       <div class="grid2"><label>الخدمة<select name="provider">${[['anthropic', 'Claude (Anthropic)'], ['deepseek', 'DeepSeek'], ['openai', 'خدمة ثانية متوافقة مع OpenAI']].map(([k, t]) => `<option value="${k}" ${s.provider === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label>النموذج<input name="model" value="${esc(s.model)}" list="mlist"><datalist id="mlist">${[...MODELS.anthropic, ...MODELS.deepseek].map(m => `<option value="${m}">`).join('')}</datalist><span class="hint">مقترح: claude-sonnet-5-5. أرخص: deepseek-chat</span></label>
         <label>رابط الخدمة (للخدمات الثانية)<input name="base_url" value="${esc(s.base_url)}" dir="ltr" placeholder="https://api.deepseek.com"></label>
         <label>مفتاح الـ API ${keySet ? pill('محفوظ ✓', 'good') : ''}<input name="api_key" type="password" dir="ltr" placeholder="${keySet ? 'اتركه فاضي إذا ما بدك تغيّره' : 'لـ DeepSeek وغيره. Claude بيستخدم سر Supabase'}"></label>
         <label>سعر الإدخال $/مليون توكن<input name="price_in" type="number" step="0.01" value="${N(s.price_in)}"></label>
-        <label>سعر الإخراج $/مليون توكن<input name="price_out" type="number" step="0.01" value="${N(s.price_out)}"><span class="hint">بس عشان حساب التكلفة بالشاشة</span></label></div></div>
+        <label>سعر الإخراج $/مليون توكن<input name="price_out" type="number" step="0.01" value="${N(s.price_out)}"><span class="hint">بس للخدمات الثانية. أسعار Claude محسوبة لحالها بالنظام</span></label></div></details>
 
     <div class="sec card"><h2>الطلبات</h2>
       <label>متى الطلب بيعتبر مؤكد<select name="order_flow"><option value="direct" ${s.order_flow !== 'ask' ? 'selected' : ''}>أول ما يبعت المنتج والرقم والعنوان (بدون سؤال)</option><option value="ask" ${s.order_flow === 'ask' ? 'selected' : ''}>بعد ما البوت يبعت ملخص والزبون يحكي «تمام»</option></select></label>
@@ -439,6 +447,38 @@ async function vSettings() {
       <div class="row"><button type="button" class="btn sm pri" data-act="saveAdsSet">حفظ</button><button type="button" class="btn sm" data-act="adsTest">ابعت تقرير مبارح هلأ</button></div></div>
     <div class="sec card"><h2>👥 صلاحيات الموظفين على البوت</h2><div id="staffBox"><div class="spin"></div></div>
       <p class="hint">الموظفين بينضافوا من النظام الرئيسي (المستخدمين). هون بتحدد شو كل واحد بيشوف ويعمل بشاشة البوت.</p></div>` : ''}`;
+}
+// مستويات الذكاء: الكلفة تقديرية من أرقام ردودنا الحقيقية (مع الكاش)
+const AI_MODES = [
+  {k: 'smart', t: '🧠 ذكي', per: 0.015, d: 'Claude Sonnet بيرد على كل الرسائل. أدق إشي باللهجة والقواعد والطلبات الصعبة (تعديل، إلغاء، إقناع).', c: 'تقريباً 1.5 سنت للرد'},
+  {k: 'mid', t: '⚖️ متوسط (مقترح)', per: 0.006, d: 'Claude Haiku بيرد على الرسائل العادية (أهلا، السعر، العرض، أسئلة جوابها مكتوب). أي إشي حساس (طلب، تعديل، إلغاء، شكوى، سؤال مش مكتوب، أو زبون إله طلب) بيتحوّل لحاله لـ Sonnet.', c: 'تقريباً 0.5 لـ 0.8 سنت للرد'},
+  {k: 'eco', t: '💰 اقتصادي', per: 0.0015, d: 'Claude Haiku بيرد على كل إشي. أرخص بكثير، بس ممكن يغلط أكثر بالطلبات الصعبة واللهجة. مناسب لصفحات تجربة أو ضغط عالي.', c: 'تقريباً 0.1 لـ 0.2 سنت للرد'},
+];
+async function drawAiUse() {
+  const box = $('#aiUse'); if (!box) return;
+  const since = new Date(Date.now() - 7 * 864e5).toISOString();
+  let rows = [], off = 0;
+  for (;;) {
+    const {data, error} = await sb.from('bot_runs').select('at,action,model,cost').gte('at', since).order('at').range(off, off + 999);
+    if (error) throw error; rows = rows.concat(data || []); if (!data || data.length < 1000) break; off += 1000;
+  }
+  const dayOf = t => new Date(Date.parse(t) + 3 * 36e5).toISOString().slice(0, 10);
+  const days = {}, today = dayOf(new Date().toISOString()), models = {};
+  for (const r of rows) {
+    const d = days[dayOf(r.at)] ||= {n: 0, c: 0};
+    d.c += N(r.cost); if (!['followup', 'learn', 'test', 'error'].includes(r.action)) d.n++;
+    if (dayOf(r.at) === today && N(r.cost) > 0) { const m = /→/.test(r.model) ? 'Haiku ثم Sonnet' : /haiku/.test(r.model) ? 'Haiku' : /sonnet/.test(r.model) ? 'Sonnet' : (r.model || 'ثاني'); (models[m] ||= {n: 0, c: 0}).n++; models[m].c += N(r.cost); }
+  }
+  const list = Object.entries(days).sort((a, b) => b[0].localeCompare(a[0]));
+  const full = list.filter(([d]) => d !== today), avgN = full.length ? full.reduce((a, [, v]) => a + v.n, 0) / full.length : (days[today]?.n || 0);
+  const t = days[today] || {n: 0, c: 0};
+  box.innerHTML = `<h3 style="margin:12px 0 6px">الاستهلاك</h3>
+    <div class="kpis"><div class="kpi"><small>اليوم</small><b>$${t.c.toFixed(2)}</b><small>${t.n} رد · ${t.n ? (t.c / t.n * 100).toFixed(2) : 0} سنت للرد</small></div>
+      <div class="kpi"><small>معدل الردود باليوم (آخر 7 أيام)</small><b>${Math.round(avgN)}</b></div>
+      ${AI_MODES.map(m => `<div class="kpi"><small>${m.t} لو اشتغل يوم كامل</small><b>~$${(avgN * m.per).toFixed(1)}</b><small>تقديري</small></div>`).join('')}</div>
+    ${Object.keys(models).length ? `<p class="hint">اليوم حسب الموديل: ${Object.entries(models).map(([k, v]) => `${k} ${v.n} رد بـ $${v.c.toFixed(2)}`).join(' · ')}</p>` : ''}
+    <table class="tbl"><tr><th>اليوم</th><th>الردود</th><th>الكلفة</th><th>للرد</th></tr>${list.map(([d, v]) => `<tr><td>${d}</td><td>${v.n}</td><td>$${v.c.toFixed(2)}</td><td>${v.n ? (v.c / v.n * 100).toFixed(2) : 0} سنت</td></tr>`).join('')}</table>
+    <p class="hint">الكلفة هون حسب حساب النظام، وممكن تفرق شوي عن فاتورة Anthropic. الأيام قبل تحديث الأسعار محسوبة بالأسعار القديمة المكتوبة بالإعدادات.</p>`;
 }
 async function drawStaff() {
   const box = $('#staffBox'); if (!box) return;
@@ -711,7 +751,7 @@ document.addEventListener('submit', async e => {
     const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
-      provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      ai_mode: val(f, 'ai_mode') || 'smart', provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
