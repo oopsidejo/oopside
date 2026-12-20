@@ -381,14 +381,6 @@ async function vSettings() {
         <div class="row"><label style="flex:1">من<input name="hours_from" type="time" value="${String(s.hours_from || '09:00').slice(0, 5)}"></label><label style="flex:1">لـ<input name="hours_to" type="time" value="${String(s.hours_to || '23:00').slice(0, 5)}"></label></div></div>
       <label>حد يومي للردود<input name="daily_cap" type="number" value="${N(s.daily_cap)}"></label></div>
 
-    <div class="sec card"><h2>التعليقات على المنشورات</h2>
-      <label class="switch"><input type="checkbox" name="comment_reply_on" ${s.comment_reply_on !== false ? 'checked' : ''}> لما حدا يعلّق، البوت يبعتله رسالة خاصة على الماسنجر</label>
-      <span class="hint">رسالة وحدة لكل تعليق (هيك ميتا بتسمح). بيجاوب على التعليق وبيذكر السعر والعرض. التعليقات اللي مش اهتمام (منشن، إيموجي، مزح) بيتجاهلها. لما الزبون يرد بتصير محادثة عادية والبوت بيكمّل. بيشتغل على تعليقات فيسبوك والإنستا.</span>
-      <label class="switch"><input type="checkbox" name="comment_public_on" ${s.comment_public_on !== false ? 'checked' : ''}> كمان يرد رد عام قصير على التعليق</label>
-      <label>نص الرد العام<input name="comment_public_text" value="${esc(s.comment_public_text ?? 'ردينا عليك عالخاص 🌹')}"></label>
-      <label class="switch"><input type="checkbox" name="comment_hide_on" ${s.comment_hide_on !== false ? 'checked' : ''}> يخفي التعليقات السلبية لحاله</label>
-      <span class="hint">بيخفي: المسبّات، اتهامات النصب والكذب، شكاوي المنتج أو التوصيل، والسبام والروابط. الأسئلة والشك («متأكد؟»، «أصلي؟») ما بيخفيها، بيرد عليها. المخفي بيضل يشوفه كاتبه وأصحابه بس، والباقي لأ (أحسن من الحذف لأنه ما بيعمل مشكلة). بيوصلكم تنبيه على جروب التحويل بكل تعليق انخفى، ولصاحب الشكوى بتنبعت رسالة خاصة لطيفة.</span></div>
-
     <div class="sec card"><h2>إيقاف البوت من المحادثة</h2>
       <div class="grid2"><label>كلمات الإيقاف<input name="pause_words" value="${esc((s.pause_words || []).join('، '))}"><span class="hint">لما موظفة تبعت رسالة فيها وحدة منهم، البوت بيسكت عن هالزبون. مفصولة بفاصلة</span></label>
         <label>مدة الإيقاف (دقائق)<input name="pause_minutes" type="number" value="${N(s.pause_minutes)}"></label>
@@ -450,7 +442,8 @@ async function vSettings() {
       <div class="grid2"><label>حد كلفة الطلب<select id="cpaMode"><option value="fixed" ${s.cpa_mode !== 'pct' ? 'selected' : ''}>مبلغ ثابت للطلب</option><option value="pct" ${s.cpa_mode === 'pct' ? 'selected' : ''}>نسبة من قيمة الطلب</option></select></label>
         <label>المبلغ (د.أ)<input id="cpaMax" type="number" step="0.1" value="${s.cpa_max ?? 2}"></label>
         <label>أو النسبة (%)<input id="cpaPct" type="number" step="1" value="${s.cpa_pct ?? 20}"></label>
-        <label>جروب تقرير الإعلانات<select id="waGroup5"><option value="">نفس جروب الموظفات</option>${(wa?.groups || []).map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_ads_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label></div>
+        <label>رقم واتساب للتقارير<input id="repPhone" inputmode="tel" placeholder="07XXXXXXXX" value="${esc(s.wa_report_phone ?? '')}"><span class="hint">تقرير الإعلانات وملخص البوت اليومي وتنبيهات فحص الربط بيوصلوا على هالرقم بدل الجروب. فاضي = على الجروب.</span></label>
+        <label>جروب تقرير الإعلانات (إذا ما في رقم)<select id="waGroup5"><option value="">نفس جروب الموظفات</option>${(wa?.groups || []).map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_ads_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label></div>
       <label class="switch"><input type="checkbox" id="adsRep" ${s.ads_report_on !== false ? 'checked' : ''}> تقرير الإعلانات كل يوم 9:30 الصبح (عن مبارح)</label>
       <div class="row"><button type="button" class="btn sm pri" data-act="saveAdsSet">حفظ</button><button type="button" class="btn sm" data-act="adsTest">ابعت تقرير مبارح هلأ</button></div></div>
     <div class="sec card"><h2>👥 صلاحيات الموظفين على البوت</h2><div id="staffBox"><div class="spin"></div></div>
@@ -562,7 +555,9 @@ const A = {
     } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = 'ليش ما بيبيع؟'; }
   },
   saveAdsSet: async () => {
-    const {error} = await sb.from('bot_settings').update({cpa_mode: $('#cpaMode').value, cpa_max: N($('#cpaMax').value) || 2, cpa_pct: N($('#cpaPct').value) || 20,
+    const ph = ($('#repPhone')?.value || '').trim();
+    if (ph && !/^(07[789]\d{7}|9627[789]\d{7}|009627[789]\d{7})$/.test(ph.replace(/\D/g, ''))) return toast('رقم التقارير لازم يكون أردني متل 0791234567', true);
+    const {error} = await sb.from('bot_settings').update({wa_report_phone: ph || null,cpa_mode: $('#cpaMode').value, cpa_max: N($('#cpaMax').value) || 2, cpa_pct: N($('#cpaPct').value) || 20,
       ads_report_on: $('#adsRep').checked, wa_ads_group_id: $('#waGroup5')?.value || null,
       wa_ads_group_name: (S.wa.groups || []).find(g => g.id === $('#waGroup5')?.value)?.name || null}).eq('id', 1);
     if (error) return toast(errMsg(error), true); toast('انحفظت إعدادات الإعلانات');
@@ -759,7 +754,7 @@ document.addEventListener('submit', async e => {
     const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
-      ai_mode: val(f, 'ai_mode') || 'smart', comment_reply_on: val(f, 'comment_reply_on'), comment_public_on: val(f, 'comment_public_on'), comment_public_text: val(f, 'comment_public_text'), comment_hide_on: val(f, 'comment_hide_on'), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      ai_mode: val(f, 'ai_mode') || 'smart', provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
