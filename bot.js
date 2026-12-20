@@ -383,7 +383,7 @@ async function vSettings() {
 
     <div class="sec card"><h2>التعليقات على المنشورات</h2>
       <label class="switch"><input type="checkbox" name="comment_reply_on" ${s.comment_reply_on !== false ? 'checked' : ''}> لما حدا يعلّق، البوت يبعتله رسالة خاصة على الماسنجر</label>
-      <span class="hint">رسالة وحدة لكل تعليق (هيك ميتا بتسمح). بيجاوب على التعليق وبيذكر السعر والعرض. التعليقات اللي مش اهتمام (منشن، إيموجي، مزح) بيتجاهلها. لما الزبون يرد بتصير محادثة عادية والبوت بيكمّل. تعليقات الإنستا لسا لأ.</span>
+      <span class="hint">رسالة وحدة لكل تعليق (هيك ميتا بتسمح). بيجاوب على التعليق وبيذكر السعر والعرض. التعليقات اللي مش اهتمام (منشن، إيموجي، مزح) بيتجاهلها. لما الزبون يرد بتصير محادثة عادية والبوت بيكمّل. بيشتغل على تعليقات فيسبوك والإنستا.</span>
       <label class="switch"><input type="checkbox" name="comment_public_on" ${s.comment_public_on !== false ? 'checked' : ''}> كمان يرد رد عام قصير على التعليق</label>
       <label>نص الرد العام<input name="comment_public_text" value="${esc(s.comment_public_text ?? 'ردينا عليك عالخاص 🌹')}"></label>
       <label class="switch"><input type="checkbox" name="comment_hide_on" ${s.comment_hide_on !== false ? 'checked' : ''}> يخفي التعليقات السلبية لحاله</label>
