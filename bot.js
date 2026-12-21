@@ -406,6 +406,7 @@ async function vSettings() {
       <div class="aiopts">${AI_MODES.map(m => `<label class="aiopt ${(s.ai_mode || 'smart') === m.k ? 'on' : ''}"><input type="radio" name="ai_mode" value="${m.k}" ${(s.ai_mode || 'smart') === m.k ? 'checked' : ''}>
         <b>${m.t}</b><span>${m.d}</span><small>${m.c}</small></label>`).join('')}</div>
       <p class="hint">بيشتغل بس إذا الخدمة Claude (Anthropic). التغيير بيمشي من الرد الجاي.</p>
+      <label>💰 سقف الصرف اليومي ($)<input name="daily_budget" type="number" step="1" min="0" value="${N(s.daily_budget ?? 10)}"><span class="hint">لما صرف اليوم (بتوقيت عمّان) يوصل هالرقم، البوت بيكمّل باقي اليوم على Haiku (أرخص 20 مرة) بدل ما يوقف، وبيوصلك تنبيه. 0 = بدون سقف.</span></label>
       <div id="aiUse"><div class="spin"></div></div></div>
 
     <details class="sec card"><summary><b>إعدادات متقدمة للنموذج</b> <span class="hint">(ما بدها تغيير عادةً)</span></summary>
@@ -896,7 +897,7 @@ document.addEventListener('submit', async e => {
     const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
-      ai_mode: val(f, 'ai_mode') || 'smart', provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      ai_mode: val(f, 'ai_mode') || 'smart', daily_budget: Math.max(0, N(val(f, 'daily_budget') ?? 10)), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
