@@ -548,8 +548,8 @@ async function vDlv() {
       ${[['', 'الكل'], ['issue', '⚠️ مشاكل الشركة'], ['unmatched', 'بدها موظفة'], ['waiting', 'بنستنى الزبون'], ['answered', 'رجّعنا للشركة'], ['closed', 'مسكّرة']].map(([k, l]) => `<button class="btn sm ${(S.dlvSt || '') === k ? 'pri' : ''}" data-act="dlvSt" data-id="${k}">${l}${k && !S.dlvSt ? ` <small>(${cnt(k)})</small>` : ''}</button>`).join('')}</div>
     <p class="hint">كل رسالة من الشركة بالجروب عن زبون بتطلع هون (آخر 3 أيام). البوت بيبعت للزبون، ولما يرد بيرجّع جوابه للشركة على نفس رسالتهم. <b>«بدها موظفة»</b> = البوت ما لقى الزبون أو ما قدر يبعتله، وعليها ❓ بالجروب: كمّلوا إنتوا.</p>
     <details class="card" style="margin-bottom:10px"><summary><b>✏️ النصوص اللي بتنبعت للزبون</b> <small class="m">(بتقدر تعدّلها)</small></summary>
-      <p class="hint">اكتب <b>{الاسم}</b> مكان اسم الزبون، و<b>{رقم_المندوب}</b> برسالة رقم المندوب. خلي الخانة فاضية لترجع للنص الافتراضي.</p>
-      ${DLV_DEF.map(([k, l, d]) => `<label>${l}<textarea id="dt_${k}" rows="2" placeholder="${esc(d)}">${esc((S.set.dlv_texts || {})[k] || '')}</textarea></label>`).join('')}
+      <p class="hint">اكتب <b>{الاسم}</b> مكان اسم الزبون، و<b>{رقم_المندوب}</b> برسالة رقم المندوب. إذا فضّيت الخانة بيرجع للنص الافتراضي.</p>
+      ${DLV_DEF.map(([k, l, d]) => `<label>${l}<textarea id="dt_${k}" rows="2" placeholder="${esc(d)}">${esc((S.set.dlv_texts || {})[k] || d)}</textarea></label>`).join('')}
       <label>🔍 رد البوت بالجروب إذا الشركة سألت عن المعاينة (للشركة بس)<input id="dt_inspect" value="${esc(S.set.dlv_inspect_text || '')}"></label>
       <button class="btn pri" data-act="dlvTexts">حفظ النصوص</button></details>
     <div class="card"><div style="overflow:auto"><table class="tbl"><tr><th>الوقت</th><th>شو</th><th>رسالة الشركة</th><th>الزبون</th><th>بعتنا للزبون</th><th>رجّعنا للشركة</th><th>الحالة</th><th></th></tr>
