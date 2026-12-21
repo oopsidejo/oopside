@@ -523,7 +523,16 @@ const n2 = v => v == null ? '—' : (Math.round(N(v) * 100) / 100);
 /* ================= 🚚 حالات شركة التوصيل ================= */
 const DK = {no_answer: '📵 ما بيرد', refuse: '✋ رافض/لاغي', postpone: '📅 تأجيل', address: '📍 العنوان', wrong_number: '☎ رقم غلط', inspect: '🔍 معاينة', courier_phone: '🛵 رقم المندوب', other: '❔ إشي ثاني'};
 const DS = {waiting: ['بنستنى الزبون', 'info'], answered: ['رجّعنا للشركة', 'good'], closed: ['مسكّرة', ''], unmatched: ['بدها موظفة', 'bad'], info: ['انرد عليها', '']};
+const DLV_DEF = [
+  ['no_answer', '📵 الزبون ما بيرد', 'مرحبا{الاسم} 🌹 مندوب التوصيل عم يحاول يتصل فيك بخصوص طلبك ومش قادر يوصلك. إيمتى بناسبك يتصل؟'],
+  ['refuse', '✋ رافض أو لاغي', 'مرحبا{الاسم} 🌹 المندوب بلّغنا إنك ما بدك تستلم الطلب. صار إشي؟ احكيلي لنساعدك.'],
+  ['postpone', '📅 بدو يأجل', 'مرحبا{الاسم} 🌹 المندوب بلّغنا إنك بدك تأجّل التوصيل. أي يوم ووقت بناسبك؟'],
+  ['address', '📍 العنوان مش واضح', 'مرحبا{الاسم} 🌹 المندوب مش لاقي العنوان. ممكن تبعتلي العنوان بالتفصيل أو لوكيشن؟'],
+  ['wrong_number', '☎ الرقم غلط', 'مرحبا{الاسم} 🌹 المندوب حاول يتصل على رقمك وما زبط. ابعتلي رقم بنقدر نوصلك عليه.'],
+  ['courier_phone', '🛵 رقم المندوب', 'رقم المندوب: {رقم_المندوب} 🌹 بتقدر تتواصل معه مباشرة.'],
+];
 async function vDlv() {
+  if (!S.set || S.set.dlv_texts === undefined) S.set = {...(S.set || {}), ...((await sb.from('bot_settings').select('dlv_texts,dlv_inspect_text').eq('id', 1).single()).data || {})};
   let q = sb.from('bot_dlv_cases').select('*').order('id', {ascending: false}).limit(200).gte('created_at', new Date(Date.now() - 3 * 864e5).toISOString());
   if (S.dlvSt) q = q.eq('status', S.dlvSt);
   const {data: list, error} = await q; if (error) throw error;
@@ -531,6 +540,11 @@ async function vDlv() {
   return `<div class="head"><h1>🚚 شركة التوصيل</h1><span class="sp"></span>
       ${[['', 'الكل'], ['unmatched', 'بدها موظفة'], ['waiting', 'بنستنى الزبون'], ['answered', 'رجّعنا للشركة'], ['closed', 'مسكّرة']].map(([k, l]) => `<button class="btn sm ${(S.dlvSt || '') === k ? 'pri' : ''}" data-act="dlvSt" data-id="${k}">${l}${k && !S.dlvSt ? ` <small>(${cnt(k)})</small>` : ''}</button>`).join('')}</div>
     <p class="hint">كل رسالة من الشركة بالجروب عن زبون بتطلع هون (آخر 3 أيام). البوت بيبعت للزبون، ولما يرد بيرجّع جوابه للشركة على نفس رسالتهم. <b>«بدها موظفة»</b> = البوت ما لقى الزبون أو ما قدر يبعتله، وعليها ❓ بالجروب: كمّلوا إنتوا.</p>
+    <details class="card" style="margin-bottom:10px"><summary><b>✏️ النصوص اللي بتنبعت للزبون</b> <small class="m">(بتقدر تعدّلها)</small></summary>
+      <p class="hint">اكتب <b>{الاسم}</b> مكان اسم الزبون، و<b>{رقم_المندوب}</b> برسالة رقم المندوب. خلي الخانة فاضية لترجع للنص الافتراضي.</p>
+      ${DLV_DEF.map(([k, l, d]) => `<label>${l}<textarea id="dt_${k}" rows="2" placeholder="${esc(d)}">${esc((S.set.dlv_texts || {})[k] || '')}</textarea></label>`).join('')}
+      <label>🔍 رد البوت بالجروب إذا الشركة سألت عن المعاينة (للشركة بس)<input id="dt_inspect" value="${esc(S.set.dlv_inspect_text || '')}"></label>
+      <button class="btn pri" data-act="dlvTexts">حفظ النصوص</button></details>
     <div class="card"><div style="overflow:auto"><table class="tbl"><tr><th>الوقت</th><th>شو</th><th>رسالة الشركة</th><th>الزبون</th><th>بعتنا للزبون</th><th>رجّعنا للشركة</th><th>الحالة</th><th></th></tr>
     ${(list || []).map(c => `<tr><td><small>${tm(c.created_at)}</small></td><td>${DK[c.kind] || esc(c.kind)}</td>
       <td><small>${esc((c.summary || c.company_text || '').slice(0, 140))}</small>${c.barcode ? `<br><small class="m">🔖 ${esc(c.barcode)}</small>` : ''}</td>
@@ -662,6 +676,15 @@ const A = {
     if (error) return toast(errMsg(error), true); toast('انحفظت إعدادات الإعلانات');
   },
   dlvSt: k => { S.dlvSt = k || ''; render(); },
+  dlvTexts: async (_, el) => {
+    const t = Object.fromEntries(DLV_DEF.map(([k]) => [k, ($('#dt_' + k)?.value || '').trim()]).filter(([, v]) => v));
+    const ins = ($('#dt_inspect')?.value || '').trim();
+    el.disabled = true;
+    const {error} = await sb.from('bot_settings').update({dlv_texts: t, ...(ins ? {dlv_inspect_text: ins} : {})}).eq('id', 1);
+    el.disabled = false;
+    if (error) return toast(errMsg(error), true);
+    S.set = {...S.set, dlv_texts: t, ...(ins ? {dlv_inspect_text: ins} : {})}; toast('انحفظت النصوص ✅');
+  },
   dlvClose: async id => { try { await rpc('bot_dlv_close', {cid: Number(id)}); render(); } catch (e) { toast(errMsg(e), true); } },
   stockAdd: async (_, el) => {
     const q = Number($('#stQ').value), k = $('#stK').value;
