@@ -126,6 +126,9 @@ async function vOrders() {
   if (S.ordTo) q = q.lt('created_at', new Date(new Date(S.ordTo + 'T00:00:00+03:00').getTime() + 864e5).toISOString());
   if (S.ordFrom || S.ordTo) q = q.limit(1000);
   const {data: list, error} = await q; if (error) throw error;
+  // مشاكل مفتوحة مع شركة التوصيل (للتنبيه ولعلامة على الطلب)
+  const {data: iss} = await sb.from('bot_dlv_cases').select('id,conv_id,issue,kind').eq('status', 'issue').gte('created_at', new Date(Date.now() - 7 * 864e5).toISOString()).limit(200);
+  S.dlvIss = {}; (iss || []).forEach(x => { if (x.conv_id) (S.dlvIss[x.conv_id] ||= []).push(x.issue); });
   const day = (n = 0) => new Date(Date.now() + 3 * 36e5 - n * 864e5).toISOString().slice(0, 10);
   const dq = [['اليوم', day(), day()], ['مبارح', day(1), day(1)], ['آخر 7 أيام', day(6), day()], ['هالشهر', day().slice(0, 8) + '01', day()], ['كل التواريخ', '', '']];
   const act = (list || []).filter(o => o.status !== 'rejected');
@@ -137,6 +140,7 @@ async function vOrders() {
       <div class="kpi"><small>ردود البوت اليوم</small><b>${N(st.today_replies)}</b></div>
       <div class="kpi"><small>حوّل لموظفة اليوم</small><b>${N(st.today_handoffs)}</b></div>
       ${can() ? `<div class="kpi"><small>تكلفة اليوم</small><b>$${N(st.today_cost).toFixed(2)}</b></div>` : ''}</div>
+    ${(iss || []).length ? `<div class="card" style="margin-bottom:10px;border-color:#f3c6c1;display:flex;align-items:center;gap:10px">⚠️ في <b>${iss.length}</b> مشكلة مفتوحة مع شركة التوصيل (تأخير بالرد، معاينة بدون موافقة، شكوى زبون…)<span class="sp"></span><button class="btn sm" data-act="dlvIssues">شوفها</button></div>` : ''}
     ${N(st.wa_failed) ? `<div class="card" style="margin-bottom:10px;border-color:#f3c6c1">⚠ في ${st.wa_failed} طلب ما انبعت لجروب الواتساب. افتح «مؤكدة» واضغط «إعادة إرسال».</div>` : ''}
     <div class="head"><div class="chips" style="margin:0">${[['review', 'بانتظار المراجعة'], ['confirmed', 'مؤكدة'], ['rejected', 'مرفوضة'], ['all', 'الكل']].map(([k, t]) => `<button class="chip ${S.ordF === k ? 'on' : ''}" data-act="ordF" data-id="${k}">${t}</button>`).join('')}</div>
       <span class="sp"></span><input id="ordQ" placeholder="بحث بالاسم أو الرقم" value="${esc(S.ordQ)}" style="width:200px"><button class="btn sm" data-act="newOrder">+ طلب يدوي</button></div>
@@ -149,7 +153,7 @@ function orderCard(o) {
   const [stt, stc] = OST[o.status] || [o.status, ''];
   const w = WST[o.wa_status];
   return `<div class="ord ${o.status}">
-    <div class="t"><span class="no">#${o.no}</span>${pill(stt, stc)}${w ? pill(w[0], w[1]) : ''}${o.by_bot ? pill('🤖 البوت') : pill('✍ يدوي')}${o.edited ? pill('✏ معدّل') : ''}
+    <div class="t"><span class="no">#${o.no}</span>${pill(stt, stc)}${w ? pill(w[0], w[1]) : ''}${o.by_bot ? pill('🤖 البوت') : pill('✍ يدوي')}${o.edited ? pill('✏ معدّل') : ''}${o.conv_id && S.dlvIss?.[o.conv_id] ? `<span title="${esc(S.dlvIss[o.conv_id].join(' | '))}">${pill('⚠️ مشكلة توصيل', 'bad')}</span>` : ''}
       <small class="m">${esc(o.page_id ? pageName(o.page_id) : '')} · ${tm(o.created_at)}</small><span class="total">${jd(o.total)}</span></div>
     <div class="t"><span class="who">${esc(o.customer || '—')}</span><a href="tel:${esc(o.phone)}" dir="ltr">${esc(o.phone || '')}</a>${o.phone ? `<a href="${waLink(o.phone)}" target="_blank" rel="noopener" class="m">واتساب</a>` : ''}${o.phone2 ? `<span dir="ltr" class="m">${esc(o.phone2)}</span>` : ''}</div>
     <div>📍 ${esc([o.city, o.address].filter(Boolean).join('، ') || '—')}</div>
@@ -441,6 +445,9 @@ async function vSettings() {
         <label class="switch"><input type="checkbox" id="dlvOn" ${s.dlv_bot_on !== false ? 'checked' : ''}> البوت يرد على شركة التوصيل بالجروب (زبون ما بيرد، لاغي، تأجيل، عنوان، معاينة)</label>
         <label>رد البوت إذا الشركة سألت عن المعاينة<input id="dlvInspect" value="${esc(s.dlv_inspect_text ?? 'المعاينة ممنوعة إلا بعد التواصل مع محمد البني 0781082571')}"><span class="hint">هاد بيروح لشركة التوصيل بس، مش للزباين.</span></label>
         <label>أجرة التوصيل إذا الزبون ما استلم (د)<input id="retFee" type="number" step="0.5" value="${N(s.return_fee ?? 2)}"><span class="hint">البوت بيحكيها للزبون إذا بدو يرفض أو سأل عن الإرجاع.</span></label>
+        <label>أرقام فريقنا بجروب التوصيل (البوت ما بيرد عليهم)<input id="dlvTeam" placeholder="0791234567, 0781234567" value="${esc(s.dlv_team_numbers ?? '')}"></label>
+        <label>أرقام موظفين شركة التوصيل (اختياري: إذا عبّيتها البوت بيرد بس عليهم)<input id="dlvCo" placeholder="فاضي = أي حدا مش من فريقنا" value="${esc(s.dlv_company_numbers ?? '')}"></label>
+        <label>إذا الشركة ما ردت على رسالتنا خلال (دقيقة) = مشكلة<input id="dlvLate" type="number" min="15" step="15" value="${N(s.dlv_late_min ?? 120)}"><span class="hint">بتطلع على الداشبورد (بساعات الدوام 9 الصبح لـ 9 بالليل).</span></label>
         <label>جروب الأسئلة (البوت بيسأل والبنات بيردّوا Reply)<select id="waGroup3"><option value="">نفس جروب الموظفات</option>${wa.groups.map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_questions_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
         <label>إذا ما حدا جاوب السؤال، حوّل لموظفة بعد (دقائق)<input type="number" id="askWait" min="2" max="120" value="${s.ask_wait_min ?? 10}"></label>
         <label>ذكّر البنات إذا زبون محوّل ما انرد عليه بعد (دقائق، 0 = بدون)<input type="number" id="handoffAlert" min="0" max="240" value="${s.handoff_alert_min ?? 20}"></label>
@@ -521,8 +528,8 @@ const dayAdd = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toIS
 const usd = v => '$' + (Math.round(N(v) * 100) / 100);
 const n2 = v => v == null ? '—' : (Math.round(N(v) * 100) / 100);
 /* ================= 🚚 حالات شركة التوصيل ================= */
-const DK = {no_answer: '📵 ما بيرد', refuse: '✋ رافض/لاغي', postpone: '📅 تأجيل', address: '📍 العنوان', wrong_number: '☎ رقم غلط', inspect: '🔍 معاينة', courier_phone: '🛵 رقم المندوب', other: '❔ إشي ثاني'};
-const DS = {waiting: ['بنستنى الزبون', 'info'], answered: ['رجّعنا للشركة', 'good'], closed: ['مسكّرة', ''], unmatched: ['بدها موظفة', 'bad'], info: ['انرد عليها', '']};
+const DK = {no_answer: '📵 ما بيرد', refuse: '✋ رافض/لاغي', postpone: '📅 تأجيل', address: '📍 العنوان', wrong_number: '☎ رقم غلط', inspect: '🔍 معاينة', courier_phone: '🛵 رقم المندوب', other: '❔ إشي ثاني', problem: '⚠️ غلط من الشركة', late: '⏰ الشركة ما ردت', complaint: '😠 الزبون اشتكى'};
+const DS = {waiting: ['بنستنى الزبون', 'info'], answered: ['رجّعنا للشركة', 'good'], closed: ['مسكّرة', ''], unmatched: ['بدها موظفة', 'bad'], info: ['انرد عليها', ''], issue: ['⚠️ مشكلة', 'bad']};
 const DLV_DEF = [
   ['no_answer', '📵 الزبون ما بيرد', 'مرحبا{الاسم} 🌹 مندوب التوصيل عم يحاول يتصل فيك بخصوص طلبك ومش قادر يوصلك. إيمتى بناسبك يتصل؟'],
   ['refuse', '✋ رافض أو لاغي', 'مرحبا{الاسم} 🌹 المندوب بلّغنا إنك ما بدك تستلم الطلب. صار إشي؟ احكيلي لنساعدك.'],
@@ -538,7 +545,7 @@ async function vDlv() {
   const {data: list, error} = await q; if (error) throw error;
   const cnt = k => (list || []).filter(x => x.status === k).length;
   return `<div class="head"><h1>🚚 شركة التوصيل</h1><span class="sp"></span>
-      ${[['', 'الكل'], ['unmatched', 'بدها موظفة'], ['waiting', 'بنستنى الزبون'], ['answered', 'رجّعنا للشركة'], ['closed', 'مسكّرة']].map(([k, l]) => `<button class="btn sm ${(S.dlvSt || '') === k ? 'pri' : ''}" data-act="dlvSt" data-id="${k}">${l}${k && !S.dlvSt ? ` <small>(${cnt(k)})</small>` : ''}</button>`).join('')}</div>
+      ${[['', 'الكل'], ['issue', '⚠️ مشاكل الشركة'], ['unmatched', 'بدها موظفة'], ['waiting', 'بنستنى الزبون'], ['answered', 'رجّعنا للشركة'], ['closed', 'مسكّرة']].map(([k, l]) => `<button class="btn sm ${(S.dlvSt || '') === k ? 'pri' : ''}" data-act="dlvSt" data-id="${k}">${l}${k && !S.dlvSt ? ` <small>(${cnt(k)})</small>` : ''}</button>`).join('')}</div>
     <p class="hint">كل رسالة من الشركة بالجروب عن زبون بتطلع هون (آخر 3 أيام). البوت بيبعت للزبون، ولما يرد بيرجّع جوابه للشركة على نفس رسالتهم. <b>«بدها موظفة»</b> = البوت ما لقى الزبون أو ما قدر يبعتله، وعليها ❓ بالجروب: كمّلوا إنتوا.</p>
     <details class="card" style="margin-bottom:10px"><summary><b>✏️ النصوص اللي بتنبعت للزبون</b> <small class="m">(بتقدر تعدّلها)</small></summary>
       <p class="hint">اكتب <b>{الاسم}</b> مكان اسم الزبون، و<b>{رقم_المندوب}</b> برسالة رقم المندوب. خلي الخانة فاضية لترجع للنص الافتراضي.</p>
@@ -547,7 +554,7 @@ async function vDlv() {
       <button class="btn pri" data-act="dlvTexts">حفظ النصوص</button></details>
     <div class="card"><div style="overflow:auto"><table class="tbl"><tr><th>الوقت</th><th>شو</th><th>رسالة الشركة</th><th>الزبون</th><th>بعتنا للزبون</th><th>رجّعنا للشركة</th><th>الحالة</th><th></th></tr>
     ${(list || []).map(c => `<tr><td><small>${tm(c.created_at)}</small></td><td>${DK[c.kind] || esc(c.kind)}</td>
-      <td><small>${esc((c.summary || c.company_text || '').slice(0, 140))}</small>${c.barcode ? `<br><small class="m">🔖 ${esc(c.barcode)}</small>` : ''}</td>
+      <td>${c.issue ? `<b style="color:#c0392b">${esc(c.issue)}</b><br>` : ''}<small>${esc((c.summary || c.company_text || '').slice(0, 140))}</small>${c.barcode ? `<br><small class="m">🔖 ${esc(c.barcode)}</small>` : ''}</td>
       <td>${esc(c.customer || '')}${c.phone ? `<br><small dir="ltr" class="m">${esc(c.phone)}</small>` : ''}</td>
       <td><small>${esc(c.sent_text || '—')}</small></td><td><small>${esc(c.customer_reply || '—')}</small></td>
       <td>${pill(...(DS[c.status] || [c.status, '']))}</td>
@@ -676,6 +683,7 @@ const A = {
     if (error) return toast(errMsg(error), true); toast('انحفظت إعدادات الإعلانات');
   },
   dlvSt: k => { S.dlvSt = k || ''; render(); },
+  dlvIssues: () => { S.dlvSt = 'issue'; S.tab = 'dlv'; drawTop?.(); render(); },
   dlvTexts: async (_, el) => {
     const t = Object.fromEntries(DLV_DEF.map(([k]) => [k, ($('#dt_' + k)?.value || '').trim()]).filter(([, v]) => v));
     const ins = ($('#dt_inspect')?.value || '').trim();
@@ -821,7 +829,7 @@ const A = {
   // الإعدادات
   reviewNow: async (_, el) => { el.disabled = true; try { const r = await fn({action: 'review'}); toast(r.notes ? `انبعت ${r.notes} ملاحظات على جروب الأسئلة` : 'ما لقيت أخطاء من آخر مراجعة 👌'); } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; } },
   saveGroup: async () => { const g = $('#waGroup').value, g2 = $('#waGroup2')?.value || '', g3 = $('#waGroup3')?.value || '', g4 = $('#waGroup4')?.value || '', nm = id => S.wa.groups.find(x => x.id === id)?.name || null;
-    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: nm(g), wa_handoff_group_id: g2 || null, wa_handoff_group_name: nm(g2), wa_questions_group_id: g3 || null, wa_questions_group_name: nm(g3), wa_delivery_group_id: g4 || null, wa_delivery_group_name: nm(g4), dlv_bot_on: !!$('#dlvOn')?.checked, dlv_inspect_text: ($('#dlvInspect')?.value || '').trim() || 'المعاينة ممنوعة إلا بعد التواصل مع محمد البني 0781082571', return_fee: Math.max(0, +($('#retFee')?.value ?? 2)), ask_wait_min: Math.max(2, Math.min(120, +($('#askWait')?.value || 10))), wa_admins: ($('#waAdmins')?.value || '').trim(), wa_products_page: $('#waProdPage')?.value || null, review_on: !!$('#reviewOn')?.checked, handoff_alert_min: Math.max(0, Math.min(240, +($('#handoffAlert')?.value ?? 20))), review_max: Math.max(1, Math.min(5, +($('#reviewMax')?.value || 3)))}).eq('id', 1);
+    const {error} = await sb.from('bot_settings').update({wa_group_id: g || null, wa_group_name: nm(g), wa_handoff_group_id: g2 || null, wa_handoff_group_name: nm(g2), wa_questions_group_id: g3 || null, wa_questions_group_name: nm(g3), wa_delivery_group_id: g4 || null, wa_delivery_group_name: nm(g4), dlv_bot_on: !!$('#dlvOn')?.checked, dlv_inspect_text: ($('#dlvInspect')?.value || '').trim() || 'المعاينة ممنوعة إلا بعد التواصل مع محمد البني 0781082571', return_fee: Math.max(0, +($('#retFee')?.value ?? 2)), dlv_team_numbers: ($('#dlvTeam')?.value || '').trim() || null, dlv_company_numbers: ($('#dlvCo')?.value || '').trim() || null, dlv_late_min: Math.max(15, +($('#dlvLate')?.value || 120)), ask_wait_min: Math.max(2, Math.min(120, +($('#askWait')?.value || 10))), wa_admins: ($('#waAdmins')?.value || '').trim(), wa_products_page: $('#waProdPage')?.value || null, review_on: !!$('#reviewOn')?.checked, handoff_alert_min: Math.max(0, Math.min(240, +($('#handoffAlert')?.value ?? 20))), review_max: Math.max(1, Math.min(5, +($('#reviewMax')?.value || 3)))}).eq('id', 1);
     if (error) return toast(error.message, true); toast('انحفظت الجروبات'); },
   bridgeTok: async () => { const t = await rpc('bot_bridge_token', {renew: false});
     modal('🔑 رمز برنامج الواتساب', `<p class="m" style="margin-top:0">حطه بملف <b>config.json</b> تبع البرنامج. لا تعطيه لحدا.</p><input readonly value="${esc(t)}" dir="ltr" onclick="this.select()"><div class="row" style="margin-top:10px"><button type="button" class="btn sm" data-act="copyTok">نسخ</button><button type="button" class="btn sm dng" data-act="renewTok">رمز جديد (القديم بيوقف)</button></div>`); },
