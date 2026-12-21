@@ -94,7 +94,7 @@ async function loadStats() { try { S.stats = await rpc('bot_stats'); } catch { S
 
 /* ================= الهيكل ================= */
 const has = r => can() || (S.me?.roles || []).includes(r);
-const TABS = () => [has('orders') && ['orders', 'الطلبات', N(S.stats.review)], has('chats') && ['convs', 'المحادثات'], has('ads') && ['ads', '📊 الإعلانات'], has('stock') && ['stock', '📦 المخزون'], has('orders') && ['dlv', '🚚 التوصيل'],
+const TABS = () => [has('orders') && ['orders', 'الطلبات', N(S.stats.review)], has('chats') && ['convs', 'المحادثات'], has('ads') && ['ads', '📊 الإعلانات'], has('stock') && ['stock', '📦 المخزون'], has('delivery') && ['dlv', '🚚 التوصيل'],
   has('products') && ['products', 'المنتجات'], has('learn') && ['learn', 'التعلّم والتجربة', N(S.stats.lessons_pending)], has('pages') && ['pages', 'الصفحات'], has('settings') && ['settings', 'الإعدادات']].filter(Boolean);
 function drawTop() {
   const on = S.set.enabled, wa = S.stats.wa?.status;
@@ -506,7 +506,7 @@ async function drawStaff() {
   const box = $('#staffBox'); if (!box) return;
   const list = await rpc('bot_staff_list').catch(e => { box.innerHTML = `<small class="err">${esc(errMsg(e))}</small>`; return null; });
   if (!list) return;
-  const R = [['admin', 'مدير (كل إشي)'], ['orders', 'الطلبات'], ['chats', 'المحادثات'], ['ads', 'الإعلانات'], ['stock', 'المخزون'], ['products', 'المنتجات'], ['learn', 'التعلّم'], ['pages', 'الصفحات'], ['settings', 'الإعدادات']];
+  const R = [['admin', 'مدير (كل إشي)'], ['orders', 'الطلبات'], ['chats', 'المحادثات'], ['ads', 'الإعلانات'], ['stock', 'المخزون'], ['delivery', 'التوصيل'], ['products', 'المنتجات'], ['learn', 'التعلّم'], ['pages', 'الصفحات'], ['settings', 'الإعدادات']];
   box.innerHTML = `<div style="overflow:auto"><table class="tbl" style="width:100%"><tr><th>الموظف</th>${R.map(r => `<th><small>${r[1]}</small></th>`).join('')}<th></th></tr>
     ${list.map(u => `<tr><td><b>${esc(u.name || '—')}</b><br><small class="m">${esc(u.role || '')}</small></td>
       ${R.map(([k]) => `<td style="text-align:center"><input type="checkbox" data-staff="${u.id}" value="${k}" ${(u.roles || []).includes(k) ? 'checked' : ''} ${u.role === 'مدير عام' ? 'disabled' : ''}></td>`).join('')}
