@@ -406,7 +406,7 @@ async function vSettings() {
       <div class="aiopts">${AI_MODES.map(m => `<label class="aiopt ${(s.ai_mode || 'smart') === m.k ? 'on' : ''}"><input type="radio" name="ai_mode" value="${m.k}" ${(s.ai_mode || 'smart') === m.k ? 'checked' : ''}>
         <b>${m.t}</b><span>${m.d}</span><small>${m.c}</small></label>`).join('')}</div>
       <p class="hint">بيشتغل بس إذا الخدمة Claude (Anthropic). التغيير بيمشي من الرد الجاي.</p>
-      <label>💰 سقف الصرف اليومي ($)<input name="daily_budget" type="number" step="1" min="0" value="${N(s.daily_budget ?? 10)}"><span class="hint">لما صرف اليوم (بتوقيت عمّان) يوصل هالرقم، البوت بيكمّل باقي اليوم على Haiku (أرخص 20 مرة) بدل ما يوقف، وبيوصلك تنبيه. 0 = بدون سقف.</span></label>
+      <label>💰 سقف الصرف اليومي ($)<input name="daily_budget" type="number" step="1" min="0" value="${N(s.daily_budget ?? 10)}"><span class="hint">لما صرف اليوم (بتوقيت عمّان) يوصل هالرقم، البوت بيكمّل باقي اليوم على Haiku (أرخص 20 مرة) بدل ما يوقف، وبيوصلك تنبيه. فاضي = 10. اكتب 0 بس إذا بدك بدون سقف.</span></label>
       <div id="aiUse"><div class="spin"></div></div></div>
 
     <details class="sec card"><summary><b>إعدادات متقدمة للنموذج</b> <span class="hint">(ما بدها تغيير عادةً)</span></summary>
@@ -463,6 +463,8 @@ async function vSettings() {
       <div class="grid2"><label>حد كلفة الطلب<select id="cpaMode"><option value="fixed" ${s.cpa_mode !== 'pct' ? 'selected' : ''}>مبلغ ثابت للطلب</option><option value="pct" ${s.cpa_mode === 'pct' ? 'selected' : ''}>نسبة من قيمة الطلب</option></select></label>
         <label>المبلغ (د.أ)<input id="cpaMax" type="number" step="0.1" value="${s.cpa_max ?? 2}"></label>
         <label>أو النسبة (%)<input id="cpaPct" type="number" step="1" value="${s.cpa_pct ?? 20}"></label>
+        <label>أجرة التوصيل على الطلب (د.أ)<input id="shipCost" type="number" step="0.1" min="0" value="${s.ship_cost ?? 2}"><span class="hint">بتنحسب على الطلبات اللي بتنسلم بس (المرفوض ما عليه إشي).</span></label>
+        <label>نسبة التسليم (%)<input id="deliverPct" type="number" step="1" min="1" max="100" value="${s.deliver_pct ?? 85}"><span class="hint">كم طلب من كل 100 مؤكد بينسلم فعلاً. الربح بيتحسب عليها.</span></label>
         <label>رقم واتساب للتقارير<input id="repPhone" inputmode="tel" placeholder="07XXXXXXXX" value="${esc(s.wa_report_phone ?? '')}"><span class="hint">تقرير الإعلانات، وتقارير المخزون، وملخص البوت اليومي، وتنبيهات فحص الربط بيوصلوا على هالرقم بدل الجروب. فاضي = على الجروب.</span></label>
         <label>جروب تقرير الإعلانات (إذا ما في رقم)<select id="waGroup5"><option value="">نفس جروب الموظفات</option>${(wa?.groups || []).map(g => `<option value="${esc(g.id)}" ${g.id === s.wa_ads_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label></div>
       <label class="switch"><input type="checkbox" id="adsRep" ${s.ads_report_on !== false ? 'checked' : ''}> تقرير الإعلانات كل يوم 9:30 الصبح (عن مبارح)</label>
@@ -601,6 +603,7 @@ async function vAds() {
   const R = S.adsR = (S.adsUseCache && S.adsR && S.adsKey === key) ? S.adsR : await fn({action: 'ads_report', from: S.adsFrom, to: S.adsTo});
   S.adsKey = key; S.adsUseCache = false;
   const t = R.total, set = R.settings || {};
+  const RS = {ship_cost: N(set.ship_cost ?? 2), deliver_pct: N(set.deliver_pct ?? 85)}, RP = RS.deliver_pct / 100;
   const tgt = set.cpa_mode === 'pct' ? `${n2(set.cpa_pct)}% من قيمة الطلب` : `${n2(set.cpa_max)} د للطلب`;
   const quick = [['اليوم', today(), today()], ['مبارح', dayAdd(today(), -1), dayAdd(today(), -1)], ['آخر 7 أيام', dayAdd(today(), -6), today()], ['آخر 30 يوم', dayAdd(today(), -29), today()]];
   const live = (R.live || []).map(a => a.error ? `<div class="card err">⚠️ ${esc(a.name)}: ${esc(a.error)}</div>` :
@@ -624,13 +627,15 @@ async function vAds() {
       ${kpi('الصرف', usd(t.spend), n2(t.spend_jd) + ' د')}${kpi('المحادثات من الإعلانات', t.convs)}${kpi('الطلبات', t.orders, [R.no_ad?.orders ? 'منها ' + R.no_ad.orders + ' بدون رابط إعلان' : '', t.cancelled ? t.cancelled + ' ملغي' : ''].filter(Boolean).join(' · '))}
       ${kpi('كلفة الطلب', t.cpa == null ? '—' : n2(t.cpa) + ' د', 'الحد: ' + tgt)}${kpi('🤖 كلفة البوت (توكنز)', usd(t.ai_usd || 0), n2(t.ai_jd || 0) + ' د' + (t.ai_replies ? ' · ' + t.ai_replies + ' رد' : ''))}
 </div>
-    <div class="card" style="margin-bottom:10px"><h2>💰 المصاريف والأرباح (تقريبي)</h2><table class="tbl">
-      <tr><td>المبيعات (بدون التوصيل)</td><td><b>${n2(t.goods)} د</b></td></tr>
-      <tr><td>− كلفة البضاعة</td><td>${n2(t.cost)} د</td></tr>
+    <div class="card" style="margin-bottom:10px"><h2>💰 المصاريف والأرباح (الربح الحقيقي)</h2><table class="tbl">
+      <tr><td>المبيعات المؤكدة</td><td>${n2(t.goods)} د <small class="m">(${t.orders} طلب)</small></td></tr>
+      <tr><td>اللي بينسلم منها (${n2(RS.deliver_pct)}%)</td><td><b>${n2(t.goods * RP)} د</b> <small class="m">(~${n2(t.orders * RP)} طلب)</small></td></tr>
+      <tr><td>− كلفة بضاعة المسلّم</td><td>${n2(t.cost * RP)} د</td></tr>
+      <tr><td>− التوصيل (${n2(RS.ship_cost)} د على المسلّم)</td><td>${n2(RS.ship_cost * t.orders * RP)} د</td></tr>
       <tr><td>− الإعلانات</td><td>${n2(t.spend_jd)} د <small class="m">(${usd(t.spend)})</small></td></tr>
       <tr><td>− البوت (توكنز)</td><td>${n2(t.ai_jd || 0)} د <small class="m">(${usd(t.ai_usd || 0)})</small></td></tr>
       <tr><td><b>= صافي الربح</b></td><td><b style="color:${N(t.net) >= 0 ? '#1e7b4a' : '#c0392b'}">${n2(t.net)} د</b>${t.orders ? ` <small class="m">(${n2(t.net / t.orders)} د للطلب)</small>` : ''}</td></tr></table>
-      <p class="hint">تقريبي: كلفة البضاعة من «الكلفة» بالمنتجات (إذا منتج ناقص كلفته ما بتنحسب)، وما بيشمل التوصيل أو الرواتب أو المرتجعات.</p></div>
+      <p class="hint">الربح محسوب على الطلبات اللي بتنسلم (نسبة التسليم من إعدادات الإعلانات)، ومنها أجرة التوصيل. المرفوض بضاعته بترجع وما عليه توصيل. كلفة البضاعة من «الكلفة» بالمنتجات (إذا منتج ناقص كلفته ما بتنحسب)، وما بيشمل الرواتب. عمود «الربح» بالجداول تحت نفس الحساب.</p></div>
     <div class="card"><h2>المنتجات</h2><div style="overflow:auto"><table class="tbl" style="width:100%"><tr><th>المنتج</th><th>الصرف</th><th>محادثات</th><th>طلبات</th><th>التحويل</th><th>كلفة الطلب</th><th>الربح</th><th>القرار</th><th></th></tr>
       ${R.products.map((p, i) => `<tr><td><b>${esc(p.product)}</b> <small class="m">(${p.ads} إعلان)</small></td><td>${usd(p.spend)}</td><td>${p.convs}</td><td>${p.orders}${p.units > p.orders ? ` <small class="m">(${p.units} حبة)</small>` : ''}${p.no_ad ? `<br><small class="m" title="طلبات ما إلها رابط إعلان: تعليق، إنستا، محادثة قديمة، أو طلب دخّلته موظفة">منها ${p.no_ad} بدون إعلان</small>` : ''}${p.cancelled ? `<br><small class="m">+${p.cancelled} ملغي</small>` : ''}</td>
         <td>${p.convs ? Math.round(100 * p.orders / p.convs) + '%' : '—'}</td><td>${p.cpa == null ? '—' : n2(p.cpa) + ' د'}</td><td>${n2(p.profit)} د</td><td>${dec(p)}</td>
@@ -678,7 +683,7 @@ const A = {
   saveAdsSet: async () => {
     const ph = ($('#repPhone')?.value || '').trim();
     if (ph && !/^(07[789]\d{7}|9627[789]\d{7}|009627[789]\d{7})$/.test(ph.replace(/\D/g, ''))) return toast('رقم التقارير لازم يكون أردني متل 0791234567', true);
-    const {error} = await sb.from('bot_settings').update({wa_report_phone: ph || null,cpa_mode: $('#cpaMode').value, cpa_max: N($('#cpaMax').value) || 2, cpa_pct: N($('#cpaPct').value) || 20,
+    const {error} = await sb.from('bot_settings').update({wa_report_phone: ph || null,cpa_mode: $('#cpaMode').value, cpa_max: N($('#cpaMax').value) || 2, cpa_pct: N($('#cpaPct').value) || 20, ship_cost: $('#shipCost').value === '' ? 2 : Math.max(0, N($('#shipCost').value)), deliver_pct: Math.min(100, Math.max(1, N($('#deliverPct').value) || 85)),
       ads_report_on: $('#adsRep').checked, stock_report_on: $('#stockRep').checked, wa_ads_group_id: $('#waGroup5')?.value || null,
       wa_ads_group_name: (S.wa.groups || []).find(g => g.id === $('#waGroup5')?.value)?.name || null}).eq('id', 1);
     if (error) return toast(errMsg(error), true); toast('انحفظت إعدادات الإعلانات');
@@ -897,7 +902,7 @@ document.addEventListener('submit', async e => {
     const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
-      ai_mode: val(f, 'ai_mode') || 'smart', daily_budget: Math.max(0, N(val(f, 'daily_budget') ?? 10)), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      ai_mode: val(f, 'ai_mode') || 'smart', daily_budget: val(f, 'daily_budget') === '' ? 10 : Math.max(0, N(val(f, 'daily_budget'))), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
