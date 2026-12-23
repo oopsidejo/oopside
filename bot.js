@@ -405,7 +405,12 @@ async function vSettings() {
       <p class="hint">بتحدد مين بيرد على الزباين. الفرق بالسعر كبير، فاختار حسب الأهم عندك: الدقة ولا التوفير.</p>
       <div class="aiopts">${AI_MODES.map(m => `<label class="aiopt ${(s.ai_mode || 'smart') === m.k ? 'on' : ''}"><input type="radio" name="ai_mode" value="${m.k}" ${(s.ai_mode || 'smart') === m.k ? 'checked' : ''}>
         <b>${m.t}</b><span>${m.d}</span><small>${m.c}</small></label>`).join('')}</div>
-      <p class="hint">بيشتغل بس إذا الخدمة Claude (Anthropic). التغيير بيمشي من الرد الجاي.</p>
+      <p class="hint">بيشتغل بس إذا الخدمة (بالإعدادات المتقدمة) Claude (Anthropic). التغيير بيمشي من الرد الجاي.</p>
+      <div class="grid2" style="margin-top:6px">
+        <label>رابط Qwen (Alibaba)<input name="qwen_url" dir="ltr" value="${esc(s.qwen_url || '')}" placeholder="https://ws-….ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"><span class="hint">مفتاح Qwen بخانة «مفتاح الـ API» بالإعدادات المتقدمة</span></label>
+        <label>موديل Qwen<input name="qwen_model" dir="ltr" value="${esc(s.qwen_model || 'qwen4-max')}"></label></div>
+      <label class="switch"><input type="checkbox" name="qwen_think" ${s.qwen_think !== false ? 'checked' : ''}> 🧠 Qwen بيفكّر أكثر وقت تجميع وتثبيت الطلب (أدق بالعناوين والأرقام، أغلى شوي)</label>
+      <label class="switch"><input type="checkbox" name="voice_on" ${s.voice_on !== false ? 'checked' : ''}> 🎙️ البوت بيسمع الرسائل الصوتية (بيحوّلها لنص، بكل المستويات)</label>
       <label>💰 سقف الصرف اليومي ($)<input name="daily_budget" type="number" step="1" min="0" value="${N(s.daily_budget ?? 10)}"><span class="hint">لما صرف اليوم (بتوقيت عمّان) يوصل هالرقم، البوت بيكمّل باقي اليوم على Haiku (أرخص 20 مرة) بدل ما يوقف، وبيوصلك تنبيه. فاضي = 10. اكتب 0 بس إذا بدك بدون سقف.</span></label>
       <div id="aiUse"><div class="spin"></div></div></div>
 
@@ -477,6 +482,8 @@ async function vSettings() {
 const AI_MODES = [
   {k: 'smart', t: '🧠 ذكي', per: 0.015, d: 'Claude Sonnet بيرد على كل الرسائل. أدق إشي باللهجة والقواعد والطلبات الصعبة (تعديل، إلغاء، إقناع).', c: 'تقريباً 1.5 سنت للرد'},
   {k: 'mid', t: '⚖️ متوسط (مقترح)', per: 0.008, d: 'Claude Haiku بيرد على الأسئلة قبل الطلب (أهلا، السعر، العرض، أسئلة جوابها مكتوب). أول ما الزبون يبلّش يطلب (رقم، عنوان، «بدي أطلب») أو أي إشي حساس (تعديل، إلغاء، شكوى، سؤال مش مكتوب، زبون إله طلب) بيتحوّل لحاله لـ Sonnet.', c: 'تقريباً 0.6 لـ 1 سنت للرد'},
+  {k: 'qwen_mix', t: '🤝 Qwen + Sonnet للطلبات', per: 0.007, d: 'Qwen بيرد على الأسئلة والكلام العادي (بيشوف الصور وبيفهم الصوت). أول ما الزبون يبعت رقم أو عنوان أو يبلّش يطلب، أو أي تعديل أو إلغاء أو شكوى، Sonnet بيمسك المحادثة. إذا Qwen علّق، Sonnet بيرد لحاله.', c: 'تقريباً 0.7 سنت للرد'},
+  {k: 'qwen', t: '⚡ Qwen لحاله', per: 0.004, d: 'Qwen4-Max بيرد على كل إشي بقواعد صارمة: أسئلة، صور، صوت، وطلبات. وقت الطلب بيفكّر أكثر إذا «التفكير وقت الطلب» مفعّل. إذا علّق، Sonnet بيرد لحاله.', c: 'تقريباً 0.3 لـ 0.5 سنت للرد'},
   {k: 'eco', t: '💰 اقتصادي', per: 0.0015, d: 'Claude Haiku بيرد على كل إشي. أرخص بكثير، بس ممكن يغلط أكثر بالطلبات الصعبة واللهجة. مناسب لصفحات تجربة أو ضغط عالي.', c: 'تقريباً 0.1 لـ 0.2 سنت للرد'},
 ];
 async function drawAiUse() {
@@ -904,7 +911,7 @@ document.addEventListener('submit', async e => {
     const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
-      ai_mode: val(f, 'ai_mode') || 'smart', daily_budget: val(f, 'daily_budget') === '' ? 10 : Math.max(0, N(val(f, 'daily_budget'))), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      ai_mode: val(f, 'ai_mode') || 'smart', daily_budget: val(f, 'daily_budget') === '' ? 10 : Math.max(0, N(val(f, 'daily_budget'))), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), qwen_url: val(f, 'qwen_url') || null, qwen_model: val(f, 'qwen_model') || 'qwen4-max', qwen_think: val(f, 'qwen_think'), voice_on: val(f, 'voice_on'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
