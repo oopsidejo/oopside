@@ -570,20 +570,22 @@ async function vStock() {
   const rows = st || [], moves = mv.data || [];
   const n1 = v => v == null ? '<span class="m" title="ما في جرد لهالمنتج">؟</span>' : (Math.round(N(v) * 10) / 10);
   const K = {purchase: '🛒 شراء', count: '📋 جرد', adjust: '✏️ تعديل'};
-  const tot = rows.reduce((a, r) => ({sold: a.sold + N(r.sold_today), buy: a.buy + N(r.to_buy), bought: a.bought + N(r.bought_today)}), {sold: 0, buy: 0, bought: 0});
+  const open = r => r.stock == null ? null : N(r.stock) - N(r.bought_today) + N(r.sold_today);   // كان عندك أول اليوم
+  const tot = rows.reduce((a, r) => ({open: a.open + N(open(r)), sold: a.sold + N(r.sold_today), left: a.left + Math.max(0, N(r.stock)), buy: a.buy + N(r.to_buy), bought: a.bought + N(r.bought_today)}), {open: 0, sold: 0, left: 0, buy: 0, bought: 0});
+  const card = (t, v, c = '') => `<div class="card" style="flex:1;min-width:120px"><small class="m">${t}</small><div style="font-size:20px;font-weight:700${c}">${Math.round(v * 10) / 10} حبة</div></div>`;
   const opts = rows.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('');
+  const dt = t => t ? new Date(t).toLocaleString('ar-JO', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'ما في جرد';
+  const sorted = rows.slice().sort((x, y) => N(y.to_buy) - N(x.to_buy) || N(y.sold_today) - N(x.sold_today));
   return `<div class="head"><h1>📦 المخزون</h1><span class="sp"></span><button class="btn sm" data-act="tab" data-id="stock">تحديث</button></div>
     <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:10px">
-      <div class="card" style="flex:1;min-width:130px"><small class="m">انباع اليوم</small><div style="font-size:20px;font-weight:700">${tot.sold} حبة</div></div>
-      <div class="card" style="flex:1;min-width:130px"><small class="m">اشتريت اليوم</small><div style="font-size:20px;font-weight:700">${tot.bought} حبة</div></div>
-      <div class="card" style="flex:1;min-width:130px"><small class="m">لازم تشتري لآخر اليوم</small><div style="font-size:20px;font-weight:700">${tot.buy} حبة</div></div></div>
-    <div class="card"><h2>المنتجات</h2><div style="overflow:auto"><table class="tbl"><tr><th>المنتج</th><th>بالمخزن هلأ</th><th>انباع اليوم</th><th>اشتريت اليوم</th><th>معدل اليوم (7 أيام)</th><th>متوقع لآخر اليوم</th><th>اشتري</th><th>آخر جرد</th></tr>
-      ${rows.map(r => `<tr><td><b>${esc(r.name)}</b>${r.available === false ? ' <small class="m">(مخفي)</small>' : ''}</td>
-        <td>${r.stock != null && N(r.stock) < 0 ? `<b style="color:#c0392b" title="المباع أكثر من الموجود: في شراء ما انسجّل أو الجرد قديم">${n1(r.stock)}</b>` : n1(r.stock)}</td>
-        <td>${n1(r.sold_today)}</td><td>${n1(r.bought_today)}</td><td>${n1(r.avg_day)}</td>
+      ${card('كان بالمخزن أول اليوم', tot.open)}${card('انباع اليوم', tot.sold)}${card('متبقي هلأ', tot.left)}${card('لازم تشتري لآخر اليوم', tot.buy, tot.buy > 0 ? ';color:#c0392b' : '')}</div>
+    <div class="card"><h2>المنتجات</h2><div style="overflow:auto"><table class="tbl"><tr><th>المنتج</th><th>كان عندك أول اليوم</th><th>اشتريت اليوم</th><th>انباع اليوم</th><th>متبقي هلأ</th><th>متوقع ينباع لآخر اليوم</th><th>لازم تشتري</th></tr>
+      ${sorted.map(r => `<tr><td><b>${esc(r.name)}</b>${r.available === false ? ' <small class="m">(مخفي)</small>' : ''}<br><small class="m" title="معدل البيع اليومي آخر 7 أيام">آخر جرد: ${dt(r.last_count_at)} · معدل يومي ${n1(r.avg_day)}</small></td>
+        <td>${n1(open(r))}</td><td>${N(r.bought_today) ? '+' + n1(r.bought_today) : '—'}</td><td>${N(r.sold_today) ? '−' + n1(r.sold_today) : '—'}</td>
+        <td>${r.stock != null && N(r.stock) < 0 ? `<b style="color:#c0392b" title="المباع أكثر من الموجود: في شراء ما انسجّل أو الجرد قديم">${n1(r.stock)}</b>` : `<b>${n1(r.stock)}</b>`}</td>
         <td title="معدل آخر 7 أيام من هالساعة لآخر اليوم × ${r.pace} (بيع اليوم مقارنة بالعادة)">${n1(r.expect_rest)}${N(r.pace) !== 1 ? ` <small class="m">×${r.pace}</small>` : ''}</td>
-        <td>${N(r.to_buy) > 0 ? `<b>${r.to_buy}</b>` : '—'}</td><td><small class="m">${r.last_count_at ? new Date(r.last_count_at).toLocaleString('ar-JO', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'}) : '—'}</small></td></tr>`).join('')}</table></div>
-      <p class="hint">«اشتري» = المتوقع لآخر اليوم + 20% احتياط − الموجود. التوقّع من معدل آخر 7 أيام بنفس الساعات، ومعدّل حسب بيع اليوم (إذا اليوم أقوى من العادة بيزيد). المباع = الطلبات المؤكدة واللي بانتظار المراجعة، مش الملغية. <b>«؟»</b> يعني لسا ما عملت جرد للمنتج.</p></div>
+        <td>${N(r.to_buy) > 0 ? `<b style="color:#c0392b">${r.to_buy}</b>` : '<span style="color:#27ae60">✓ مكفي</span>'}</td></tr>`).join('')}</table></div>
+      <p class="hint"><b>متبقي هلأ</b> = كان عندك أول اليوم + اشتريت − انباع. <b>لازم تشتري</b> = المتوقع ينباع لآخر اليوم + 20% احتياط − المتبقي (التوقع من بيع آخر 7 أيام بنفس الساعات، وبيزيد إذا اليوم أقوى من العادة). المنتجات اللي لازم تشتريها أول القائمة.<br>المباع: كل طرد بالتوصيل (حتى المرفوض والراجع، لأنه طلع من المخزن). <b>بيرجع للمخزن</b> بس الطلب اللي انلغى قبل ما ينطبع على التوصيل. <b>«؟»</b> يعني لسا ما عملت جرد للمنتج.</p></div>
     <div class="card"><h2>تسجيل حركة</h2>
       <div class="grid2"><label>المنتج<select id="stP">${opts}</select></label>
         <label>النوع<select id="stK"><option value="purchase">🛒 شراء (اشتريت بضاعة)</option><option value="count">📋 جرد (العدد الفعلي بالمخزن هلأ)</option><option value="adjust">✏️ تعديل (تالف، مرتجع، هدية… بالسالب أو الموجب)</option></select></label>
