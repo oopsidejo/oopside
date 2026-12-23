@@ -410,6 +410,7 @@ async function vSettings() {
         <label>رابط Qwen (Alibaba)<input name="qwen_url" dir="ltr" value="${esc(s.qwen_url || '')}" placeholder="https://ws-….ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1"><span class="hint">مفتاح Qwen بخانة «مفتاح الـ API» بالإعدادات المتقدمة</span></label>
         <label>موديل Qwen<input name="qwen_model" dir="ltr" value="${esc(s.qwen_model || 'qwen4-max')}"></label></div>
       <label class="switch"><input type="checkbox" name="qwen_think" ${s.qwen_think !== false ? 'checked' : ''}> 🧠 Qwen بيفكّر أكثر وقت تجميع وتثبيت الطلب (أدق بالعناوين والأرقام، أغلى شوي)</label>
+      <label class="switch"><input type="checkbox" name="claude_off" ${s.claude_off ? 'checked' : ''}> 🚫 بدون Claude نهائياً (كل إشي على Qwen، حتى المهام الخلفية، وبدون رجوع لـ Sonnet إذا Qwen علّق)</label>
       <label class="switch"><input type="checkbox" name="voice_on" ${s.voice_on !== false ? 'checked' : ''}> 🎙️ البوت بيسمع الرسائل الصوتية (بيحوّلها لنص، بكل المستويات)</label>
       <label>💰 سقف الصرف اليومي ($)<input name="daily_budget" type="number" step="1" min="0" value="${N(s.daily_budget ?? 10)}"><span class="hint">لما صرف اليوم (بتوقيت عمّان) يوصل هالرقم، البوت بيكمّل باقي اليوم على Haiku (أرخص 20 مرة) بدل ما يوقف، وبيوصلك تنبيه. فاضي = 10. اكتب 0 بس إذا بدك بدون سقف.</span></label>
       <div id="aiUse"><div class="spin"></div></div></div>
@@ -911,7 +912,7 @@ document.addEventListener('submit', async e => {
     const row = {enabled: val(f, 'enabled'), store_name: val(f, 'store_name'), delay_sec: N(val(f, 'delay_sec')), persona: val(f, 'persona'), hours_mode: val(f, 'hours_mode'),
       hours_from: val(f, 'hours_from') || '09:00', hours_to: val(f, 'hours_to') || '23:00', daily_cap: N(val(f, 'daily_cap')) || 800,
       pause_words: listOf(val(f, 'pause_words')), resume_words: listOf(val(f, 'resume_words')), pause_minutes: N(val(f, 'pause_minutes')) || 60, human_pause_min: N(val(f, 'human_pause_min')),
-      ai_mode: val(f, 'ai_mode') || 'smart', daily_budget: val(f, 'daily_budget') === '' ? 10 : Math.max(0, N(val(f, 'daily_budget'))), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), qwen_url: val(f, 'qwen_url') || null, qwen_model: val(f, 'qwen_model') || 'qwen4-max', qwen_think: val(f, 'qwen_think'), voice_on: val(f, 'voice_on'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
+      ai_mode: val(f, 'ai_mode') || 'smart', daily_budget: val(f, 'daily_budget') === '' ? 10 : Math.max(0, N(val(f, 'daily_budget'))), provider: val(f, 'provider'), model: val(f, 'model'), base_url: val(f, 'base_url'), qwen_url: val(f, 'qwen_url') || null, qwen_model: val(f, 'qwen_model') || 'qwen4-max', qwen_think: val(f, 'qwen_think'), voice_on: val(f, 'voice_on'), claude_off: val(f, 'claude_off'), price_in: N(val(f, 'price_in')), price_out: N(val(f, 'price_out')),
       order_flow: val(f, 'order_flow'), order_reply: val(f, 'order_reply'),
       handoff_resume: val(f, 'handoff_resume'), handoff_wait_min: Math.min(2, Math.max(1, N(val(f, 'handoff_wait_min')) || 1)),
       followup_on: val(f, 'followup_on'), followup_after_min: Math.max(10, N(val(f, 'followup_after_min')) || 60), followup_max: Math.min(5, Math.max(1, N(val(f, 'followup_max')) || 2)), followup_msg: val(f, 'followup_msg'),
