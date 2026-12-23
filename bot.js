@@ -410,7 +410,7 @@ async function vSettings() {
       <div id="aiUse"><div class="spin"></div></div></div>
 
     <details class="sec card"><summary><b>إعدادات متقدمة للنموذج</b> <span class="hint">(ما بدها تغيير عادةً)</span></summary>
-      <div class="grid2"><label>الخدمة<select name="provider">${[['anthropic', 'Claude (Anthropic)'], ['deepseek', 'DeepSeek'], ['openai', 'خدمة ثانية متوافقة مع OpenAI']].map(([k, t]) => `<option value="${k}" ${s.provider === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div class="grid2"><label>الخدمة<select name="provider">${[['anthropic', 'Claude (Anthropic)'], ['qwen', 'Qwen (Alibaba)'], ['deepseek', 'DeepSeek'], ['openai', 'خدمة ثانية متوافقة مع OpenAI']].map(([k, t]) => `<option value="${k}" ${s.provider === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label>النموذج<input name="model" value="${esc(s.model)}" list="mlist"><datalist id="mlist">${[...MODELS.anthropic, ...MODELS.deepseek].map(m => `<option value="${m}">`).join('')}</datalist><span class="hint">مقترح: claude-sonnet-5-5. أرخص: deepseek-chat</span></label>
         <label>رابط الخدمة (للخدمات الثانية)<input name="base_url" value="${esc(s.base_url)}" dir="ltr" placeholder="https://api.deepseek.com"></label>
         <label>مفتاح الـ API ${keySet ? pill('محفوظ ✓', 'good') : ''}<input name="api_key" type="password" dir="ltr" placeholder="${keySet ? 'اتركه فاضي إذا ما بدك تغيّره' : 'لـ DeepSeek وغيره. Claude بيستخدم سر Supabase'}"></label>
