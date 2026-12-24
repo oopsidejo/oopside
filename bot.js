@@ -261,7 +261,7 @@ async function vProducts() {
     <div class="list">${S.products.map(p => `<div class="item">${p.images?.[0] ? `<img src="${esc(p.images[0])}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px">` : ''}<div class="c1"><b>${esc(p.name)}</b> ${p.available ? '' : pill('خلص', 'bad')}
       <div><b>${jd(p.price)}</b>${p.old_price ? ` <s class="m">${jd(p.old_price)}</s>` : ''}${p.cost != null ? ` · <small class="m">الكلفة ${jd(p.cost)}</small>` : ` · <small class="err">ناقص: الكلفة</small>`}${p.offers ? ` · <span class="m">عروض: ${esc(p.offers)}</span>` : ''}</div>
       <small class="m">${esc((p.info || '').slice(0, 140))}${(p.info || '').length > 140 ? '…' : ''}</small>
-      ${p.info && p.faq ? '' : `<br><small class="err">${!p.info ? 'ناقص: المعلومات. ' : ''}${!p.faq ? 'ناقص: الأسئلة المتكررة.' : ''}</small>`}</div>
+      ${p.info && (p.faq || String(p.info).length > 300) ? '' : `<br><small class="err">${!p.info ? 'ناقص: المعلومات. ' : ''}${!p.faq && String(p.info || '').length <= 300 ? 'ناقص: الأسئلة المتكررة.' : ''}</small>`}</div>
       <button class="btn sm" data-act="prod" data-id="${p.id}">تعديل</button></div>`).join('') || '<div class="empty card">ضيف منتجاتك (الـ20 صنف). كل ما كتبت معلومات وأسئلة أكثر، البوت بيرد أحسن.</div>'}</div>`;
 }
 function prodForm(id) {
@@ -319,7 +319,7 @@ async function vLearn() {
     ${l.active ? '' : `<button class="btn sm ok" data-act="lesOk" data-id="${l.id}">✓ اعتمد</button>`}<button class="btn sm" data-act="lesEdit" data-id="${l.id}">تعديل</button><button class="btn sm dng" data-act="lesDel" data-id="${l.id}">✕</button></div>`;
   return `<div class="cols" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
     <div>
-      <div class="head"><h1>الدروس</h1><span class="sp"></span><button class="btn sm" data-act="lesNew">+ درس</button><button class="btn sm" data-act="learnAuto">🎓 دروس من آخر أسبوع</button></div>
+      <div class="head"><h1>الدروس</h1><span class="sp"></span><button class="btn sm" data-act="lesNew">+ درس</button><button class="btn sm" data-act="learnAuto">🎓 دروس من آخر أسبوع</button><button class="btn sm" data-act="learnSales">📈 تعلّم من المبيعات</button></div>
       <div class="card" style="margin-bottom:12px"><b>📚 التعلّم الكبير</b><p class="m" style="margin:4px 0 8px">بيقرأ آخر المحادثات اللي ردّت فيها البنات، وبيطلّع الأسئلة المتكررة لكل منتج مع أحسن جواب، ودروس بالأسلوب. إنت بتراجع وبتعتمد.</p>
         <div class="row"><select id="lfPage" style="width:auto"><option value="">كل الصفحات</option>${S.pages.map(p => `<option value="${esc(p.page_id)}">${esc(p.name || p.page_id)}</option>`).join('')}</select>
         <select id="lfN" style="width:auto"><option value="100">آخر 100 محادثة</option><option value="300" selected>آخر 300 محادثة</option><option value="500">آخر 500 محادثة</option></select>
@@ -777,6 +777,14 @@ const A = {
         async f => { const rows = r.lessons.map((_, i) => val(f, 'l' + i) ? {text: val(f, 't' + i), source: 'auto', active: true, created_by: S.me.name} : null).filter(Boolean);
           if (rows.length) { const {error} = await sb.from('bot_lessons').insert(rows); if (error) throw error; } toast(`انضاف ${rows.length} درس`); render(); }, 'اعتمد المحدد');
     } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = '🎓 تعلّم من محادثات البنات'; }
+  },
+  learnSales: async (_, el) => {
+    el.disabled = true; el.textContent = '📈 بيقارن المحادثات…';
+    try {
+      const r = await fn({action: 'learn_sales', days: 7});
+      toast(`📈 قارن ${r.won} محادثة باعت مع ${r.lost} وقفت ← ${r.pending} دروس بانتظار موافقتك ($${N(r.cost).toFixed(3)})`);
+      await loadStats(); render();
+    } catch (e) { toast(errMsg(e), true); } finally { el.disabled = false; el.textContent = '📈 تعلّم من المبيعات'; }
   },
   learnFaq: async (_, el) => {
     const pid = $('#lfPage').value, total = N($('#lfN').value), step = 50, prog = $('#lfProg');
