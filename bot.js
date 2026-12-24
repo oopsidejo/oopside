@@ -278,10 +278,11 @@ function prodForm(id) {
     <div style="font-weight:600;font-size:13.5px;margin-bottom:4px">الصور <small class="m">(لحد 4، البوت بيبعتها لما الزبون يطلب يشوف المنتج)</small></div>
     <div class="imgs" id="pImgs">${(p.images || []).map(imgThumb).join('')}<label class="imgAdd">+ صورة<input type="file" accept="image/*" multiple id="pImgIn" hidden></label></div>
     <div class="row"><label class="switch"><input type="checkbox" name="available" ${p.available ? 'checked' : ''}> متوفر</label>
+      <label class="switch" title="منتج استعمال شخصي: البوت ما بيوعد بالمعاينة، وبيوضّح إنها ممنوعة بقرار غرفة الصناعة والتجارة والمواصفات"><input type="checkbox" name="no_inspect" ${p.no_inspect ? 'checked' : ''}> 🚫 ممنوع المعاينة</label>
       <label style="width:110px">الترتيب<input name="sort" type="number" value="${N(p.sort)}"></label></div>
     ${p.id ? `<button type="button" class="btn sm dng" data-act="prodDel" data-id="${p.id}">حذف المنتج</button>` : ''}`, async f => {
     const row = {name: val(f, 'name'), aliases: val(f, 'aliases'), price: N(val(f, 'price')), old_price: val(f, 'old_price') ? N(val(f, 'old_price')) : null,
-      offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'), available: val(f, 'available'), sort: N(val(f, 'sort')), cost: val(f, 'cost') === '' ? null : N(val(f, 'cost')),
+      offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'), available: val(f, 'available'), no_inspect: val(f, 'no_inspect'), sort: N(val(f, 'sort')), cost: val(f, 'cost') === '' ? null : N(val(f, 'cost')),
       images: $$('#pImgs [data-url]').map(x => x.dataset.url), updated_at: new Date().toISOString()};
     const r = p.id ? await sb.from('bot_products').update(row).eq('id', p.id) : await sb.from('bot_products').insert(row);
     if (r.error) throw r.error; toast('انحفظ'); render();
