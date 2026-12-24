@@ -492,25 +492,28 @@ async function drawAiUse() {
   const since = new Date(Date.now() - 7 * 864e5).toISOString();
   let rows = [], off = 0;
   for (;;) {
-    const {data, error} = await sb.from('bot_runs').select('at,action,model,cost').gte('at', since).order('at').range(off, off + 999);
+    const {data, error} = await sb.from('bot_runs').select('at,action,model,cost,reason').gte('at', since).order('at').range(off, off + 999);
     if (error) throw error; rows = rows.concat(data || []); if (!data || data.length < 1000) break; off += 1000;
   }
   const dayOf = t => new Date(Date.parse(t) + 3 * 36e5).toISOString().slice(0, 10);
   const days = {}, today = dayOf(new Date().toISOString()), models = {};
   for (const r of rows) {
-    const d = days[dayOf(r.at)] ||= {n: 0, c: 0};
+    const d = days[dayOf(r.at)] ||= {n: 0, c: 0, o: 0, uo: 0, ua: 0};
+    if (r.action === 'order') d.o++;
+    const up = /upsell:(offered|accepted|declined)/.exec(r.reason || ''); if (up) { if (up[1] === 'accepted') d.ua++; else if (up[1] === 'offered') d.uo++; }
     d.c += N(r.cost); if (!['followup', 'learn', 'test', 'error'].includes(r.action)) d.n++;
     if (dayOf(r.at) === today && N(r.cost) > 0) { const m = /→/.test(r.model) ? 'Haiku ثم Sonnet' : /haiku/.test(r.model) ? 'Haiku' : /sonnet/.test(r.model) ? 'Sonnet' : (r.model || 'ثاني'); (models[m] ||= {n: 0, c: 0}).n++; models[m].c += N(r.cost); }
   }
   const list = Object.entries(days).sort((a, b) => b[0].localeCompare(a[0]));
   const full = list.filter(([d]) => d !== today), avgN = full.length ? full.reduce((a, [, v]) => a + v.n, 0) / full.length : (days[today]?.n || 0);
-  const t = days[today] || {n: 0, c: 0};
+  const t = days[today] || {n: 0, c: 0, o: 0, uo: 0, ua: 0};
   box.innerHTML = `<h3 style="margin:12px 0 6px">الاستهلاك</h3>
     <div class="kpis"><div class="kpi"><small>اليوم</small><b>$${t.c.toFixed(2)}</b><small>${t.n} رد · ${t.n ? (t.c / t.n * 100).toFixed(2) : 0} سنت للرد</small></div>
       <div class="kpi"><small>معدل الردود باليوم (آخر 7 أيام)</small><b>${Math.round(avgN)}</b></div>
+      <div class="kpi"><small>⬆️ اب سيل اليوم</small><b>${t.ua} / ${Math.max(t.uo, t.ua)}</b><small>انقبل من اللي انعرض${t.uo ? ` · ${Math.round(t.ua / Math.max(t.uo, t.ua) * 100)}%` : ''}</small></div>
       ${AI_MODES.map(m => `<div class="kpi"><small>${m.t} لو اشتغل يوم كامل</small><b>~$${(avgN * m.per).toFixed(1)}</b><small>تقديري</small></div>`).join('')}</div>
     ${Object.keys(models).length ? `<p class="hint">اليوم حسب الموديل: ${Object.entries(models).map(([k, v]) => `${k} ${v.n} رد بـ $${v.c.toFixed(2)}`).join(' · ')}</p>` : ''}
-    <table class="tbl"><tr><th>اليوم</th><th>الردود</th><th>الكلفة</th><th>للرد</th></tr>${list.map(([d, v]) => `<tr><td>${d}</td><td>${v.n}</td><td>$${v.c.toFixed(2)}</td><td>${v.n ? (v.c / v.n * 100).toFixed(2) : 0} سنت</td></tr>`).join('')}</table>
+    <table class="tbl"><tr><th>اليوم</th><th>الردود</th><th>الطلبات</th><th>⬆️ اب سيل (انقبل/انعرض)</th><th>الكلفة</th><th>للرد</th><th>للطلب</th></tr>${list.map(([d, v]) => `<tr><td>${d}</td><td>${v.n}</td><td>${v.o}</td><td>${v.uo + v.ua ? `${v.ua} / ${Math.max(v.uo, v.ua)}` : '—'}</td><td>$${v.c.toFixed(2)}</td><td>${v.n ? (v.c / v.n * 100).toFixed(2) : 0} سنت</td><td>${v.o ? (v.c / v.o * 100).toFixed(0) + ' سنت' : '—'}</td></tr>`).join('')}</table>
     <p class="hint">الكلفة هون حسب حساب النظام، وممكن تفرق شوي عن فاتورة Anthropic. الأيام قبل تحديث الأسعار محسوبة بالأسعار القديمة المكتوبة بالإعدادات.</p>`;
 }
 async function drawStaff() {
