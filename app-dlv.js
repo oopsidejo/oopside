@@ -204,6 +204,7 @@ async function parcelsView() {
     ...(staff ? [{h: 'التاجر', f: p => esc(mName(p.merchant_id))}] : []),
     {h: 'المستلم', f: p => `${esc(p.receiver_name)}<br><small class="m" dir="ltr">${esc(p.receiver_phone)}</small>`},
     {h: 'المنطقة', f: p => esc(zName(p.zone_id))},
+    {h: 'المنتج', f: p => p.items ? `<span class="itm" title="${esc(p.items)}">${esc(p.items)}</span>${N(p.qty) > 1 ? `<br><small class="m">العدد ${p.qty}</small>` : ''}` : '<small class="m">—</small>'},
     {h: 'التحصيل', f: p => `<b>${jd(p.cod_amount)}</b><br><small class="m">توصيل ${fmt(p.delivery_fee)}</small>`},
     {h: 'الحالة', f: p => spP(p) + (p.status === 'postponed' && p.postponed_to ? `<br><small class="m">لـ ${p.postponed_to}</small>` : '') + (p.return_statement_id ? `<br><small class="m">كشف رواجع #${p.return_statement_id}</small>` : '') + (staff && p.partner_id ? `<br><small class="m">🚚 مع ${esc(D().partners.find(x => x.id === p.partner_id)?.name || 'شركة شريكة')}${p.partner_ref ? ' #' + esc(p.partner_ref) : ''}</small>` : '')},
     ...(staff ? [{h: 'المندوب', f: p => p.driver_id ? esc(dName(p.driver_id)) : '<small class="m">—</small>'}] : []),
