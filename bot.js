@@ -90,7 +90,17 @@ async function loadBase() {
   Object.assign(S, {set, pages, products: prods});
   await loadStats();
 }
-async function loadStats() { try { S.stats = await rpc('bot_stats'); } catch { S.stats = {}; } }
+async function loadStats() { try { S.stats = await rpc('bot_stats'); } catch { S.stats = {}; } await loadModelNow(); }
+// أي موديل شغال هلأ: من ردود آخر 15 دقيقة
+async function loadModelNow() {
+  try {
+    const {data} = await sb.from('bot_runs').select('model,action').gte('at', new Date(Date.now() - 15 * 60e3).toISOString()).in('action', ['reply', 'order', 'ask', 'modify', 'redo', 'error', 'handoff']).order('at', {ascending: false}).limit(30);
+    const rows = data || [], last = rows.find(r => r.action !== 'error');
+    const errs = rows.slice(0, 5).filter(r => r.action === 'error').length;
+    S.modelNow = !rows.length ? null : errs >= 3 && (!last || rows.indexOf(last) > 2) ? 'down'
+      : /→/.test(last?.model || '') ? 'backup' : /qwen|deepseek/i.test(last?.model || '') ? 'qwen' : /claude/i.test(last?.model || '') ? 'claude' : null;
+  } catch { S.modelNow = null; }
+}
 
 /* ================= الهيكل ================= */
 const has = r => can() || (S.me?.roles || []).includes(r);
@@ -99,7 +109,11 @@ const TABS = () => [has('orders') && ['orders', 'الطلبات', N(S.stats.revi
 function drawTop() {
   const on = S.set.enabled, wa = S.stats.wa?.status;
   $('#topStatus').innerHTML = (can() ? `<button class="pill ${on ? 'on' : 'off'}" data-act="toggleBot" title="اضغط للتغيير">${on ? '● البوت شغّال' : '● البوت موقف'}</button>` : `<span class="pill ${on ? 'on' : 'off'}">${on ? '● البوت شغّال' : '● البوت موقف'}</span>`) +
-    `<span class="pill ${wa === 'online' ? 'on' : ''}">واتساب: ${wa === 'online' ? 'متصل' : wa === 'qr' ? 'بستنى المسح' : 'مش متصل'}</span>`;
+    `<span class="pill ${wa === 'online' ? 'on' : ''}">واتساب: ${wa === 'online' ? 'متصل' : wa === 'qr' ? 'بستنى المسح' : 'مش متصل'}</span>` +
+    ({qwen: '<span class="pill on" title="آخر ردود البوت من Qwen">🟢 الموديل: Qwen</span>',
+      backup: '<span class="pill" style="background:#fff4d6;color:#8a5a00" title="Qwen واقف، والبوت شغال على الاحتياط Haiku. أول ما Qwen يرجع، الاحتياط بيوقف لحاله">🟡 الموديل: احتياط Haiku (Qwen واقف)</span>',
+      claude: '<span class="pill on">🟢 الموديل: Claude</span>',
+      down: '<span class="pill off" title="آخر الردود فشلت: لا Qwen ولا الاحتياط">🔴 الموديل واقف</span>'}[S.modelNow] || '');
   $('#tabs').innerHTML = TABS().map(([k, t, b]) => `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${t}${b ? `<span class="badge">${b}</span>` : ''}</button>`).join('');
 }
 async function render(quiet) {
