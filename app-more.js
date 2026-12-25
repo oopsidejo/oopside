@@ -187,7 +187,7 @@ function soundOnce() { const was = soundOn(); try { localStorage.setItem('saber-
 
 /* ================= صندوق الرسائل ================= */
 const CLOSE_REASONS = ['سأل عن السعر بس','غالي عليه','بدو يفكر','مش جدّي','رقم غلط / ما رد','خارج منطقة التوصيل','طلب من قبل'];
-const CH_SOURCE = {'ماسنجر': 'ماسنجر', 'إنستغرام': 'إنستغرام', 'تعليق': 'تعليقات', 'تجربة': 'ماسنجر'};
+const CH_SOURCE = {'ماسنجر': 'ماسنجر', 'إنستغرام': 'إنستغرام', 'واتساب': 'واتساب', 'تعليق': 'تعليقات', 'تجربة': 'ماسنجر'};
 V.inbox = async () => {
   const f = ui.ifilter || 'waiting', o = {order: ['last_in', false], limit: 150};
   if (f === 'waiting') { o.eq = {waiting: true}; o.order = ['last_in', true]; } else if (f === 'orders') o.eq = {status: 'طلب'}; else if (f === 'closed') o.in = {status: ['مغلقة','ضائعة']};
