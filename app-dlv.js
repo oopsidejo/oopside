@@ -66,7 +66,8 @@ const sp = k => pill(sl(k), STS[k]?.[1]);
 const isRet = p => ['rejected', 'cancelled'].includes(p.status);
 // الحالة كاملة: مكتمل / مكتمل راجع / تم تسليم المرتجع للتاجر / أو الحالة العادية
 const spP = p => p.closed_at ? (isRet(p) ? pill('✔ مكتمل راجع', '') : pill('✔ مكتمل', 'good'))
-  : isRet(p) && (p.returned_at || p.return_statement_id) ? pill('↩ تم تسليم المرتجع للتاجر', 'info') : sp(p.status);
+  : isRet(p) && (p.returned_at || p.return_statement_id) ? pill('↩ تم تسليم المرتجع للتاجر', 'info')
+  : p.status === 'edited' && /^❌/.test(p.last_note || '') ? pill('❌ ملغي — اسحبه من المطبوع', 'bad') : sp(p.status);   // الزبون لغى بعد الطباعة
 const SERV = {normal: 'عادي', express: 'مستعجل', exchange: 'تبديل'};
 const SRC = {admin: 'الإدارة', merchant: 'التاجر', api: 'API', import: 'استيراد'};
 const INSP = {view: 'يسمح بالمعاينة', open: 'يسمح بالفتح والتجربة', forbidden: 'ممنوع المعاينة'};
@@ -1140,7 +1141,7 @@ function scanStation() {
     if (!p) { beep(0); return toast('ما لقيت طرد ' + code, true); }
     // «جاهز» بس للطرود المطبوعة: أي حالة ثانية غلط (ملغي، تعدّل وبده طباعة، لسا ما انطبع…)
     const act = $('#sc_st').value;
-    if (act === 'ready' && p.status !== 'printed') { beep(0); return toast(`⛔ الطرد ${p.number} حالته «${sl(p.status)}»${p.status === 'edited' ? ' — تعدّل، اطبعه من جديد' : p.status === 'cancelled' ? ' — ملغي، شيله' : p.status === 'ready' ? ' — جاهز أصلاً' : ''}`, true); }
+    if (act === 'ready' && p.status !== 'printed') { beep(0); return toast(`⛔ الطرد ${p.number} حالته «${sl(p.status)}»${p.status === 'edited' && /^❌/.test(p.last_note || '') ? ' — ❌ ملغي، اسحبه وما تبعته' : p.status === 'edited' ? ' — تعدّل، اطبعه من جديد' : p.status === 'cancelled' ? ' — ملغي، شيله' : p.status === 'ready' ? ' — جاهز أصلاً' : ''}`, true); }
     if (p.status === 'cancelled' && act !== 'cancelled') { beep(0); return toast(`⛔ الطرد ${p.number} ملغي`, true); }
     got.push(p); beep(1); draw();
   });
