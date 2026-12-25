@@ -47,13 +47,13 @@ K.onEnterAwait.push(async () => {
   if (K.dlvOn()) await loadRefs().catch(() => {});
 });
 async function loadRefs() {
-  const [set, zones, merchants, drivers] = await Promise.all([
+  // كل الطلبات مع بعض بدل ورا بعض (أسرع بالفتح)
+  const [set, zones, merchants, drivers, partners, tpls] = await Promise.all([
     db.q('dlv_settings', {eq: {id: 1}}), db.q('dlv_zones', {order: ['city', true], order2: ['area', true]}),
-    db.q('dlv_merchants', {order: ['name', true]}), db.q('dlv_drivers', {order: ['name', true]})]);
-  ST.dlv = {set: set[0] || {}, zones, merchants, drivers, partners: [], tpls: []};
-  if (isAdmin()) ST.dlv.partners = await db.q('dlv_partners', {order: ['id', true]}).catch(() => []);
-  else if (can('dlv', 'edit')) ST.dlv.partners = await db.rpc('dlv_partner_list', {}).catch(() => []);
-  if (isStaff()) ST.dlv.tpls = await db.q('dlv_export_tpls', {order: ['id', true]}).catch(() => []);
+    db.q('dlv_merchants', {order: ['name', true]}), db.q('dlv_drivers', {order: ['name', true]}),
+    isAdmin() ? db.q('dlv_partners', {order: ['id', true]}).catch(() => []) : can('dlv', 'edit') ? db.rpc('dlv_partner_list', {}).catch(() => []) : [],
+    isStaff() ? db.q('dlv_export_tpls', {order: ['id', true]}).catch(() => []) : []]);
+  ST.dlv = {set: set[0] || {}, zones, merchants, drivers, partners: partners || [], tpls: tpls || []};
 }
 const D = () => ST.dlv || {set: {}, zones: [], merchants: [], drivers: [], partners: [], tpls: []};
 

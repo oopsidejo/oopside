@@ -255,10 +255,14 @@ function shrink(file) {
 
 /* ================= تحميل البيانات الأساسية ================= */
 async function loadBase() {
-  const [s, p, k] = await Promise.all([db.q('settings', {eq: {id: 1}}), db.q('products', {order: ['name', true]}), db.q('couriers', {order: ['name', true]})]);
+  // صور المنتجات (base64) تقيلة: منجيب المنتجات بدونها أول، والصور بالخلفية بعد ما الصفحة تفتح
+  const PCOLS = 'id,name,sku,category,cost,price,stock,min_stock,color,active,created_at,slug,landing,landing_on,ai_info';
+  const [s, p, k, pg] = await Promise.all([db.q('settings', {eq: {id: 1}}),
+    db.q('products', {order: ['name', true], select: PCOLS}).catch(() => db.q('products', {order: ['name', true]})),
+    db.q('couriers', {order: ['name', true]}), db.q('sales_pages', {order: ['name', true]}).catch(() => [])]);
   ST.settings = s[0] || {company: 'صابر أونلاين', city_fees: {}, areas: {}};
-  ST.products = p; ST.couriers = k;
-  ST.pages = await db.q('sales_pages', {order: ['name', true]}).catch(() => []);
+  ST.products = p; ST.couriers = k; ST.pages = pg;
+  if (p.length && !('image' in p[0])) db.q('products', {select: 'id,image'}).then(rows => { for (const r of rows) { const x = ST.products.find(q => q.id === r.id); if (x && !('image' in x)) x.image = r.image; } }).catch(() => {});
 }
 const pageName = id => (ST.pages || []).find(p => p.id === id)?.name || '';
 const P = id => ST.products.find(p => p.id === id);
@@ -826,6 +830,7 @@ const A = {
       async v => {
         if (v.price == null || v.cost == null) return 'اكتب السعر والتكلفة';
         const row = {name: v.name, sku: v.sku || null, category: v.category || null, cost: N(v.cost), price: N(v.price), min_stock: Math.round(N(v.min_stock)), color: v.color, image: v.image || null};
+        if (p && !('image' in p) && !v.image) delete row.image;   // الصورة لسا ما وصلت بالخلفية: ما منمسحها
         if (p) await db.upd('products', {id}, row); else await db.ins('products', {...row, stock: Math.round(N(v.stock))});
         ST.products = await db.q('products', {order: ['name', true]}); toast('انحفظ المنتج'); render();
       });
