@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>محادثات الزباين</title>
+<meta name="theme-color" content="#14532d">
+<link rel="manifest" href="chat.webmanifest">
+<link rel="icon" href="chat-icon-192.png">
+<link rel="apple-touch-icon" href="chat-icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="المحادثات">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
+<style>
+:root{--bg:#f1f4f1;--ink:#17201b;--m:#69736d;--line:#e2e7e2;--brand:#14532d;--brand2:#1f7a45;--wa:#25d366;--warn:#b45309;--warnbg:#fff4e0;--bad:#b42318}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;font-size:15px;line-height:1.5}
+button,input,textarea{font:inherit;color:inherit}
+[hidden]{display:none!important}
+.m{color:var(--m)}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.ok{background:#16a34a;border-color:#16a34a;color:#fff}
+.btn.sm{padding:5px 10px;font-size:13.5px}
+.top .btn{color:var(--ink)}
+.btn.ghost,.top .btn.ghost{background:transparent;border-color:transparent;color:#fff}
+.btn:disabled{opacity:.55}
+input,textarea{width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff;outline:none}
+textarea{resize:none}
+.center{min-height:100vh;display:grid;place-content:center;padding:16px;text-align:center}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;width:min(380px,92vw)}
+.card label{display:block;text-align:right;font-weight:600;font-size:13.5px;margin-bottom:10px}
+.card label input{margin-top:4px}
+.spin{width:32px;height:32px;border:3px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:sp .8s linear infinite;margin:auto}
+@keyframes sp{to{transform:rotate(360deg)}}
+#app{height:100dvh;display:flex;flex-direction:column}
+.top{background:var(--brand);color:#fff;display:flex;align-items:center;gap:6px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
+.top b{font-size:17px;flex:1}
+.tabs{display:flex;background:var(--brand);padding:0 8px}
+.tab{flex:1;border:0;background:none;color:#cfe5d6;padding:10px 6px 12px;font-weight:700;border-bottom:3px solid transparent;cursor:pointer}
+.tab.on{color:#fff;border-bottom-color:#fff}
+.badge{background:#ef4444;color:#fff;border-radius:99px;padding:0 7px;font-size:12px;margin-inline-start:4px}
+.body{flex:1;display:flex;min-height:0}
+.listp{flex:1;display:flex;flex-direction:column;min-height:0;background:#fff}
+.chips{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.chip{border:1px solid var(--line);background:#fff;border-radius:99px;padding:4px 14px;font-weight:600;font-size:13.5px;cursor:pointer}
+.chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.list{flex:1;overflow:auto}
+.it{display:flex;gap:10px;padding:12px;border-bottom:1px solid var(--line);cursor:pointer;align-items:center}
+.it:active,.it.sel{background:#eef6f0}
+.av{width:44px;height:44px;border-radius:50%;display:grid;place-content:center;font-weight:700;color:#fff;flex:none;font-size:17px}
+.it .c{flex:1;min-width:0}
+.it .c b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .c span{display:block;color:var(--m);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .r{text-align:left;font-size:12px;color:var(--m);flex:none}
+.wait{background:var(--warnbg);color:var(--warn);border-radius:99px;padding:1px 8px;font-weight:700;font-size:11.5px;display:inline-block;margin-top:3px}
+.empty{padding:40px 16px;text-align:center;color:var(--m)}
+.chatp{flex:1.4;display:flex;flex-direction:column;min-height:0;background:#efeae2;border-inline-start:1px solid var(--line)}
+.chead{background:#fff;display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line)}
+.chead .c{flex:1;min-width:0}.chead .c b{display:block}.chead .c small{color:var(--m)}
+.msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:5px}
+.bub{max-width:80%;padding:7px 10px;border-radius:12px;white-space:pre-wrap;word-break:break-word;box-shadow:0 1px 1px #0001}
+.bub.in{background:#fff;align-self:flex-start}
+.bub.bot{background:#d9fdd3;align-self:flex-end}
+.bub.hum{background:#dbeafe;align-self:flex-end}
+.bub.note{background:var(--warnbg);color:var(--warn);align-self:center;font-size:13px;max-width:95%}
+.bub small{display:block;color:var(--m);font-size:11px;margin-top:2px}
+.bub img{display:block;max-width:200px;border-radius:8px;margin:4px 0}
+.bar{display:flex;gap:8px;padding:8px;background:#fff;align-items:flex-end;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+.bar textarea{min-height:44px;max-height:140px}
+.send{width:46px;height:46px;border-radius:50%;border:0;background:var(--brand);color:#fff;font-size:19px;flex:none;cursor:pointer}
+.hint{background:var(--warnbg);color:var(--warn);font-size:13px;padding:6px 12px}
+.toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%);background:#17201b;color:#fff;padding:9px 16px;border-radius:12px;z-index:9;max-width:90vw}
+.toast.bad{background:var(--bad)}
+@media (max-width:899px){.body.open .listp{display:none}.body:not(.open) .chatp{display:none}}
+@media (min-width:900px){.back{display:none}.listp{max-width:420px}}
+</style>
+</head>
+<body>
+<div id="boot" class="center"><div class="spin"></div></div>
+
+<section id="login" class="center" hidden>
+  <form id="lform" class="card">
+    <div style="font-size:40px">💬</div>
+    <h2 style="margin:6px 0">محادثات الزباين</h2>
+    <p class="m">ادخلي بنفس حساب النظام</p>
+    <label>الإيميل<input id="lemail" type="email" autocomplete="username" required dir="ltr"></label>
+    <label>كلمة السر<input id="lpass" type="password" autocomplete="current-password" required dir="ltr"></label>
+    <button class="btn pri" style="width:100%;justify-content:center">دخول</button>
+    <p id="lerr" style="color:var(--bad)" hidden></p>
+  </form>
+</section>
+
+<section id="noperm" class="center" hidden>
+  <div class="card"><div style="font-size:40px">🔒</div><p>حسابك ما إله صلاحية على المحادثات.<br><span class="m">اطلبي من المدير يعطيكي صلاحية «البوت» (مشاهدة) من المستخدمين بالنظام.</span></p><button class="btn" data-act="logout">خروج</button></div>
+</section>
+
+<div id="app" hidden>
+  <header class="top">
+    <b>💬 المحادثات</b>
+    <button class="btn sm" id="installBtn" data-act="install" hidden>📲 نزّلي التطبيق</button>
+    <button class="btn sm" id="bellBtn" data-act="bell">🔔 فعّلي الإشعارات</button>
+    <button class="btn sm ghost" data-act="logout">خروج</button>
+  </header>
+  <nav class="tabs">
+    <button class="tab" data-act="tab" data-id="wa">🟢 واتساب<span class="badge" id="bwa" hidden></span></button>
+    <button class="tab" data-act="tab" data-id="meta">💬 ماسنجر وإنستا<span class="badge" id="bmeta" hidden></span></button>
+  </nav>
+  <div class="body" id="body">
+    <section class="listp">
+      <div class="chips">
+        <button class="chip" data-act="flt" data-id="handoff">🙋 المحوّلة إلنا</button>
+        <button class="chip" data-act="flt" data-id="">كل المحادثات</button>
+      </div>
+      <div class="list" id="list"><div class="empty"><div class="spin"></div></div></div>
+    </section>
+    <section class="chatp" id="chatp"><div class="empty">اختاري محادثة</div></section>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="chat.js"></script>
+</body>
+</html>

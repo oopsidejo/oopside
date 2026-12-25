@@ -252,7 +252,8 @@ async function openConv(id) {
     <div class="msgs" id="cmsgs">${msgs.map(m => {
       const cls = m.dir === 'in' ? 'in' : m.dir === 'note' ? 'note' : m.by === 'البوت' ? 'bot' : 'hum';
       return `<div class="bub ${cls}">${cls === 'bot' ? `<button class="teach" title="علّم البوت الرد الصح" data-act="teach" data-id="${m.id}">🎓</button>` : ''}${msgHtml(m.text)}<small>${cls === 'bot' ? '🤖 البوت · ' : cls === 'hum' ? esc(m.by || 'موظفة') + ' · ' : ''}${tm(m.at)}</small></div>`;
-    }).join('') || '<div class="empty">ما في رسائل</div>'}</div>`;
+    }).join('') || '<div class="empty">ما في رسائل</div>'}</div>
+    <div class="reply"><textarea id="cvReply" rows="2" placeholder="اكتب ردك للزبون…"></textarea><button class="btn pri" data-act="cvSend" data-id="${id}">إرسال</button></div>`;
   b._msgs = msgs; b._conv = c;
   const box = $('#cmsgs'); box.scrollTop = box.scrollHeight;
 }
@@ -771,6 +772,16 @@ const A = {
   ordWa: async id => { await rpc('bot_order_resend', {oid: N(id)}); toast('بينبعت للجروب خلال ثواني'); render(true); },
   ordCopy: async id => { const o = await getOrder(id); await navigator.clipboard.writeText(orderText(o)); toast('انسخ'); },
   openConv: id => openConv(id).catch(e => toast(errMsg(e), true)),
+  cvSend: async (id, el) => {
+    const ta = $('#cvReply'), text = ta?.value.trim(); if (!text) { toast('اكتب الرد أول', true); return; }
+    const c = $('#dbody')._conv || {};
+    el.disabled = true;
+    try {
+      if (c.channel === 'واتساب') await fn({action: 'wa_send', conv_id: id, text});
+      else { const {data, error} = await sb.functions.invoke('meta-send', {body: {conv_id: id, text}}); if (error || data?.error) { let m = data?.error || error.message; try { m = (await error.context.json()).error || m; } catch { /* */ } throw new Error(m); } }
+      toast('انبعت الرد'); openConv(id);
+    } catch (e) { toast(errMsg(e), true); el.disabled = false; }
+  },
   cvPause: async (id, el) => { const m = N(el.dataset.m);
     if (m < 0 && !confirm('البوت رح يوقف نهائياً عن هالزبون، وما بيرجع إلا إذا ضغطت «رجّع البوت». متأكد؟')) return;
     await rpc('bot_conv_pause', {cid: id, mins: m}); toast(m === 0 ? 'البوت رجع يرد على هالزبون' : m < 0 ? '⛔ البوت وقف نهائياً عن هالزبون' : 'البوت وقف ساعة عن هالزبون'); openConv(id); if (S.tab === 'convs') render(true); },

@@ -96,3 +96,4 @@ label>input,label>select,label>textarea{margin-top:4px;font-weight:400}
 .aiopt.on,.aiopt:has(input:checked){border-color:var(--brand2);background:var(--soft)}
 details.card>summary{cursor:pointer;list-style:none}details.card[open]>summary{margin-bottom:10px}
 .tbl{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:8px}.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:right}.tbl th{color:var(--m);font-weight:600}
+.reply{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line);background:#fff;align-items:flex-end}.reply textarea{min-height:44px;margin:0}
