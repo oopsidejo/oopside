@@ -147,7 +147,15 @@ async function vOrders() {
   const dq = [['اليوم', day(), day()], ['مبارح', day(1), day(1)], ['آخر 7 أيام', day(6), day()], ['هالشهر', day().slice(0, 8) + '01', day()], ['كل التواريخ', '', '']];
   const act = (list || []).filter(o => o.status !== 'rejected');
   const st = S.stats;
-  return `<div class="kpis">
+  const {data: bs} = await sb.from('bot_settings').select('dlv_postpone_day,dlv_postpone_why,dlv_run_closed_at').eq('id', 1).maybeSingle();
+  const pd = bs?.dlv_postpone_day && bs.dlv_postpone_day >= day() ? bs.dlv_postpone_day : '';
+  const batch = iso => { const d = new Date(iso + 'T12:00:00Z'); if (d.getUTCDay() === 4) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };   // الخميس والجمعة جولة وحدة
+  const ca = bs?.dlv_run_closed_at && batch(new Date(Date.parse(bs.dlv_run_closed_at) + 3 * 36e5).toISOString().slice(0, 10)) === batch(day()) ? bs.dlv_run_closed_at : '';
+  const runBar = can() ? `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;${ca ? 'background:#e8f3ec;border-color:#9fd3b0' : ''}">
+      ${ca ? `✅ <b>جولة اليوم طلعت</b> الساعة ${new Date(ca).toLocaleTimeString('ar-JO', {hour: '2-digit', minute: '2-digit'})}: الطلبات الجديدة من هلأ البوت بيحكيلها موعدها <b>بعد بكرة</b> (باسم اليوم)، والطلبات اللي قبل بتضل بكرة. بيرجع طبيعي لحاله مع الجولة الجاية (الخميس والجمعة جولة وحدة، بترجع الجمعة 12 بالليل).<span class="sp"></span><button class="btn sm" data-act="runOpen">تراجع</button>`
+        : `🚚 الجولة لشركة التوصيل بتطلع الساعة 12 بالليل (الخميس والجمعة جولة وحدة بتطلع الجمعة بالليل). إذا طلّعتها بدري، اكبس هون لحتى البوت يحكي للطلبات الجديدة إنها بتوصل بعد بكرة.<span class="sp"></span><button class="btn sm" data-act="runClose" style="color:#b45309;border-color:#f5c36b">🚚 تسكير جولة اليوم</button>`}</div>
+    ${pd ? `<div class="card" style="margin-bottom:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fff7e6;border-color:#f5c36b">⏸ <b>تأجيل توصيل</b>: الطلبات اللي ما طلعت مع المندوب وموعدها لحد ${pd === day() ? 'اليوم' : esc(pd)} بتتأجل لأول يوم توصيل بعده (السبب للزبون: ${esc(bs.dlv_postpone_why || 'ضغط الطلبات')}).<span class="sp"></span><button class="btn sm" data-act="postponeOff">إلغاء التأجيل</button></div>` : ''}` : '';
+  return `${runBar}<div class="kpis">
       <div class="kpi"><small>بانتظار المراجعة</small><b>${N(st.review)}</b></div>
       <div class="kpi"><small>طلبات اليوم</small><b>${N(st.today_orders)}</b></div>
       <div class="kpi"><small>مبيعات اليوم</small><b>${jd(st.today_total)}</b></div>
@@ -772,6 +780,14 @@ const A = {
   ordWa: async id => { await rpc('bot_order_resend', {oid: N(id)}); toast('بينبعت للجروب خلال ثواني'); render(true); },
   ordCopy: async id => { const o = await getOrder(id); await navigator.clipboard.writeText(orderText(o)); toast('انسخ'); },
   openConv: id => openConv(id).catch(e => toast(errMsg(e), true)),
+  runClose: async (_, el) => {
+    if (!confirm('تسكير جولة اليوم؟\n\nالطلبات اللي اجت لهلأ بتضل توصيلها بكرة.\nأي طلب جديد من هلأ لآخر اليوم، البوت بيحكيله موعده بعد بكرة (باسم اليوم).')) return;
+    el.disabled = true;
+    try { const r = await fn({action: 'run_close'}); toast(`تسكّرت الجولة: الطلبات الجديدة بتوصل يوم ${r.to || ''}`); render(true); }
+    catch (e) { toast(errMsg(e), true); el.disabled = false; }
+  },
+  runOpen: async () => { if (!confirm('تراجع عن تسكير الجولة؟ الطلبات الجديدة بترجع توصيلها بكرة.')) return; await fn({action: 'run_open'}); toast('رجعت الجولة مفتوحة'); render(true); },
+  postponeOff: async () => { if (!confirm('إلغاء التأجيل؟ البوت بيرجع يحكي المواعيد العادية.')) return; await fn({action: 'postpone_off'}); toast('انلغى التأجيل'); render(true); },
   cvSend: async (id, el) => {
     const ta = $('#cvReply'), text = ta?.value.trim(); if (!text) { toast('اكتب الرد أول', true); return; }
     const c = $('#dbody')._conv || {};
