@@ -58,7 +58,7 @@ async function loadRefs() {
 const D = () => ST.dlv || {set: {}, zones: [], merchants: [], drivers: [], partners: [], tpls: []};
 
 /* ================= ثوابت ومساعدات ================= */
-const STS = {review: ['قيد المراجعة', 'info'], printed: ['تم الطباعة', 'brand'], out: ['قيد التوصيل', 'warn'], delivered: ['تم التوصيل', 'good'],
+const STS = {review: ['قيد المراجعة', 'info'], printed: ['تم الطباعة', 'brand'], edited: ['تم التعديل', 'warn'], ready: ['جاهز', 'good'], out: ['قيد التوصيل', 'warn'], delivered: ['تم التوصيل', 'good'],
   postponed: ['مؤجل', 'warn'], rejected: ['رفض الاستلام', 'bad'], cancelled: ['ملغي', '']};
 const SK = Object.keys(STS);
 const sl = k => D().set.status_labels?.[k] || STS[k]?.[0] || k;
@@ -609,7 +609,7 @@ async function printParcels(ids) {
   const list = await parcelsByIds(ids);
   LS.printing = list;
   renderLabels(list, lsGet('dlv-label-size') || D().set.label_size || '50x80');
-  const toMark = list.filter(p => p.status === 'review').map(p => p.id);
+  const toMark = list.filter(p => ['review', 'edited'].includes(p.status)).map(p => p.id);
   if (toMark.length && R() === 'staff') { await db.rpc('dlv_bulk', {ids: toMark, patch: {status: 'printed', note: 'طباعة البوليصة'}}); }
 }
 function renderLabels(list, size) {
@@ -778,8 +778,8 @@ function stTable(list) {
 /* ================= شاشة المندوب (موبايل) ================= */
 let drvTab = 'todo';
 V.dlvdrv = async () => {
-  const all = await db.q('dlv_parcels', {in: {status: ['printed', 'out', 'postponed', 'delivered', 'rejected']}, order: ['number', false], limit: 1000});
-  const todo = all.filter(p => ['printed', 'out', 'postponed'].includes(p.status));
+  const all = await db.q('dlv_parcels', {in: {status: ['printed', 'ready', 'out', 'postponed', 'delivered', 'rejected']}, order: ['number', false], limit: 1000});
+  const todo = all.filter(p => ['printed', 'ready', 'out', 'postponed'].includes(p.status));
   const t = today(), done = all.filter(p => ['delivered', 'rejected'].includes(p.status) && p.updated_at && new Date(p.updated_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Amman'}) === t);
   const uns = all.filter(p => ['delivered', 'rejected'].includes(p.status) && !p.driver_settlement_id);
   const cash = uns.filter(p => p.status === 'delivered').reduce((s, p) => s + N(p.collected_amount ?? p.cod_amount), 0), comm = uns.reduce((s, p) => s + N(p.driver_commission), 0);
@@ -794,7 +794,7 @@ V.dlvdrv = async () => {
       <div class="row" style="justify-content:space-between"><small class="m">${esc(mName(p.merchant_id))} · ${esc(p.items || '')}</small><b class="dl-dcod">${jd(p.cod_amount)}</b></div>
       <div class="dl-da"><a class="btn" href="tel:${esc(p.receiver_phone)}">📞 اتصال</a><a class="btn" href="${waLink(p.receiver_phone)}" target="_blank" rel="noopener">💬 واتساب</a>
         <a class="btn" href="${p.location_url ? esc(p.location_url) : 'https://www.google.com/maps/search/' + encodeURIComponent(zName(p.zone_id) + ' ' + (p.address || ''))}" target="_blank" rel="noopener">🗺 الخريطة</a></div>
-      ${drvTab === 'todo' ? `<div class="dl-da big">${p.status === 'printed' ? `<button class="btn pri" data-act="dlDrvAct" data-id="${p.id}" data-st="out">🚚 استلمته، بلّش التوصيل</button>`
+      ${drvTab === 'todo' ? `<div class="dl-da big">${['printed', 'ready'].includes(p.status) ? `<button class="btn pri" data-act="dlDrvAct" data-id="${p.id}" data-st="out">🚚 استلمته، بلّش التوصيل</button>`
         : `<button class="btn pri" data-act="dlDrvAct" data-id="${p.id}" data-st="delivered">✅ تم التسليم</button><button class="btn" data-act="dlDrvAct" data-id="${p.id}" data-st="postponed">⏸ تأجيل</button><button class="btn dng" data-act="dlDrvAct" data-id="${p.id}" data-st="rejected">↩ رفض</button>`}</div>` : ''}
     </div>`).join('') || '<div class="empty card">ما في طرود هون 👌</div>'}</div>`}`;
 };
@@ -1124,7 +1124,7 @@ Object.assign(A, {
 function scanStation() {
   const got = [];
   $('#mtitle').textContent = 'قراءة بالباركود — تغيير جماعي';
-  $('#mform').innerHTML = `<div class="fgrid"><label class="fld" for="sc_st"><span>الإجراء</span><select id="sc_st">${SK.map(k => `<option value="${k}" ${k === 'out' ? 'selected' : ''}>${sl(k)}</option>`).join('')}<option value="">تعيين مندوب بس</option></select></label>
+  $('#mform').innerHTML = `<div class="fgrid"><label class="fld" for="sc_st"><span>الإجراء</span><select id="sc_st">${SK.map(k => `<option value="${k}" ${k === 'ready' ? 'selected' : ''}>${sl(k)}</option>`).join('')}<option value="">تعيين مندوب بس</option></select></label>
     <label class="fld" for="sc_d"><span>المندوب</span><select id="sc_d"><option value="">— بدون تغيير —</option>${D().drivers.filter(d => d.active).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label></div>
     <input id="sc_in" class="dl-scan" placeholder="امسح الباركود أو اكتب رقم الطرد (رقمنا أو رقم الشركة) واضغط Enter" autocomplete="off">
     <div id="sc_list" class="dl-scl"></div><p class="lerr" id="ferr"></p>
@@ -1138,6 +1138,10 @@ function scanStation() {
     let [p] = /^\d{1,9}$/.test(code) ? await db.q('dlv_parcels', {eq: {number: code}}).catch(() => []) : [];
     if (!p) [p] = await db.q('dlv_parcels', {eq: {partner_ref: code}}).catch(() => []);
     if (!p) { beep(0); return toast('ما لقيت طرد ' + code, true); }
+    // «جاهز» بس للطرود المطبوعة: أي حالة ثانية غلط (ملغي، تعدّل وبده طباعة، لسا ما انطبع…)
+    const act = $('#sc_st').value;
+    if (act === 'ready' && p.status !== 'printed') { beep(0); return toast(`⛔ الطرد ${p.number} حالته «${sl(p.status)}»${p.status === 'edited' ? ' — تعدّل، اطبعه من جديد' : p.status === 'cancelled' ? ' — ملغي، شيله' : p.status === 'ready' ? ' — جاهز أصلاً' : ''}`, true); }
+    if (p.status === 'cancelled' && act !== 'cancelled') { beep(0); return toast(`⛔ الطرد ${p.number} ملغي`, true); }
     got.push(p); beep(1); draw();
   });
   $('#mform').oninput = null;
@@ -1147,12 +1151,24 @@ function scanStation() {
     if (st === 'out' && !d && got.some(p => !p.driver_id)) { $('#ferr').textContent = 'في طرود بدون مندوب. اختار المندوب'; return; }
     try {
       const patch = {}; if (st) patch.status = st; if (d) patch.driver_id = d; patch.note = st ? sl(st) + ' (باركود)' : 'تعيين ' + dName(d);
-      const n = await db.rpc('dlv_bulk', {ids, patch}); closeM(true); toast(`انحدّث ${n} طرد`); rer();
+      const n = await db.rpc('dlv_bulk', {ids, patch}); closeM(true);
+      let left = '';
+      if (st === 'ready') { const rest = await db.q('dlv_parcels', {eq: {status: 'printed'}, select: 'id', limit: 1000}).catch(() => []); if (rest.length) left = ` — ضايل ${rest.length} طرد «${sl('printed')}» ما انمسح (فلتر الحالة بيوريك ياهم)`; }
+      toast(`انحدّث ${n} طرد${left}`); rer();
     } catch (x) { $('#ferr').textContent = K.arabicErr(x); }
   };
   $('#modal').hidden = false; setTimeout(() => $('#sc_in').focus(), 40);
 }
-function beep(ok) { try { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = ok ? 880 : 220; o.connect(c.destination); o.start(); o.stop(c.currentTime + .12); } catch (e) {} }
+// صوت المسح: نجاح = «بيب» عالي وواضح، غلط = نغمة إيرور ثلاث مرات
+let AC = null;
+function beep(ok) {
+  try {
+    AC = AC || new AudioContext(); if (AC.state === 'suspended') AC.resume();
+    const t0 = AC.currentTime, tone = (f, a, b, type) => { const o = AC.createOscillator(), g = AC.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0.0001, t0 + a); g.gain.exponentialRampToValueAtTime(1, t0 + a + .01); g.gain.setValueAtTime(1, t0 + b - .02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + b); o.connect(g).connect(AC.destination); o.start(t0 + a); o.stop(t0 + b + .02); };
+    if (ok) { tone(1568, 0, .09, 'square'); tone(2093, .1, .22, 'square'); }
+    else { [0, .22, .44].forEach(a => tone(180, a, a + .18, 'sawtooth')); try { navigator.vibrate?.([200, 80, 200, 80, 200]); } catch (e) {} }
+  } catch (e) {}
+}
 
 /* ================= استيراد من Excel + نموذج الرفع ================= */
 const nk = v => String(v ?? '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\(.*?\)/g, '').replace(/[\s_\-*:]+/g, '').trim();
