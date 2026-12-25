@@ -17,7 +17,7 @@
 <style>
 :root{--bg:#f1f4f1;--ink:#17201b;--m:#69736d;--line:#e2e7e2;--brand:#14532d;--brand2:#1f7a45;--wa:#25d366;--warn:#b45309;--warnbg:#fff4e0;--bad:#b42318}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;font-size:15px;line-height:1.5}
+html,body{margin:0;height:100%;overflow-x:hidden;max-width:100vw;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;font-size:15px;line-height:1.5}
 button,input,textarea{font:inherit;color:inherit}
 [hidden]{display:none!important}
 .m{color:var(--m)}
@@ -36,16 +36,17 @@ textarea{resize:none}
 .card label input{margin-top:4px}
 .spin{width:32px;height:32px;border:3px solid var(--line);border-top-color:var(--brand);border-radius:50%;animation:sp .8s linear infinite;margin:auto}
 @keyframes sp{to{transform:rotate(360deg)}}
-#app{height:100dvh;display:flex;flex-direction:column}
+#app{height:100dvh;display:flex;flex-direction:column;width:100%;overflow:hidden}
 .top{background:var(--brand);color:#fff;display:flex;align-items:center;gap:6px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
 .top b{font-size:17px;flex:1}
 .tabs{display:flex;background:var(--brand);padding:0 8px}
 .tab{flex:1;border:0;background:none;color:#cfe5d6;padding:10px 6px 12px;font-weight:700;border-bottom:3px solid transparent;cursor:pointer}
 .tab.on{color:#fff;border-bottom-color:#fff}
 .badge{background:#ef4444;color:#fff;border-radius:99px;padding:0 7px;font-size:12px;margin-inline-start:4px}
-.body{flex:1;display:flex;min-height:0}
-.listp{flex:1;display:flex;flex-direction:column;min-height:0;background:#fff}
-.chips{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.body{flex:1;display:flex;min-height:0;min-width:0;overflow:hidden}
+.listp{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0;background:#fff}
+.srch{padding:10px 12px 0}.srch input{padding:9px 12px;border-radius:99px;background:#f4f6f4}
+.chips{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}.chip{flex:none}
 .chip{border:1px solid var(--line);background:#fff;border-radius:99px;padding:4px 14px;font-weight:600;font-size:13.5px;cursor:pointer}
 .chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
 .list{flex:1;overflow:auto}
@@ -58,7 +59,7 @@ textarea{resize:none}
 .it .r{text-align:left;font-size:12px;color:var(--m);flex:none}
 .wait{background:var(--warnbg);color:var(--warn);border-radius:99px;padding:1px 8px;font-weight:700;font-size:11.5px;display:inline-block;margin-top:3px}
 .empty{padding:40px 16px;text-align:center;color:var(--m)}
-.chatp{flex:1.4;display:flex;flex-direction:column;min-height:0;background:#efeae2;border-inline-start:1px solid var(--line)}
+.chatp{flex:1.4;min-width:0;display:flex;flex-direction:column;min-height:0;background:#efeae2;border-inline-start:1px solid var(--line)}
 .chead{background:#fff;display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line)}
 .chead .c{flex:1;min-width:0}.chead .c b{display:block}.chead .c small{color:var(--m)}
 .msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:5px}
@@ -111,8 +112,10 @@ textarea{resize:none}
   </nav>
   <div class="body" id="body">
     <section class="listp">
+      <div class="srch"><input id="q" type="search" inputmode="search" placeholder="🔍 ابحثي برقم الزبون أو اسمه" autocomplete="off"></div>
       <div class="chips">
         <button class="chip" data-act="flt" data-id="handoff">🙋 المحوّلة إلنا</button>
+        <button class="chip" data-act="flt" data-id="stuck">⏳ العالقة<span class="badge" id="bstuck" hidden></span></button>
         <button class="chip" data-act="flt" data-id="">كل المحادثات</button>
       </div>
       <div class="list" id="list"><div class="empty"><div class="spin"></div></div></div>

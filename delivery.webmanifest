@@ -1,15 +1,24 @@
 {
+  "id": "./delivery.html",
   "name": "صابر للتوصيل",
   "short_name": "صابر توصيل",
   "start_url": "./delivery.html",
-  "scope": "./",
+  "scope": "./delivery",
   "display": "standalone",
   "dir": "rtl",
   "lang": "ar",
   "background_color": "#f2f4f1",
   "theme_color": "#8a3410",
   "icons": [
-    { "src": "dlv-icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "dlv-icon-512.png", "sizes": "512x512", "type": "image/png" }
+    {
+      "src": "dlv-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "dlv-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
   ]
 }

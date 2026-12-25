@@ -13,6 +13,9 @@ const COLORS = ['#0f766e', '#7c3aed', '#c2410c', '#1d4ed8', '#be123c', '#15803d'
 const color = s => COLORS[[...String(s)].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 const kindOf = c => c.channel === 'واتساب' ? 'wa' : 'meta';
 const waiting = c => c.bot_handoff && c.last_dir === 'in';
+// عالقة: آخر رسالة من الزبون وما حدا رد عليه (لا البوت ولا البنات) من أكتر من 3 دقائق
+const BYE = /^[\s.!🌹❤️👍🙏]*(تمام|تم|اوك|ok|okay|ماشي|شكرا|شكراً|مشكور[ةه]?|يعطيك العافيه|يعطيكي العافيه|الله يعطيك العافيه|ان شاء الله|إن شاء الله|انشالله|بإذن الله|تسلم[يي]?|حبيبي|حبيبتي|👍|🌹|❤️|🙏)[\s.!🌹❤️👍🙏]*$/i;
+const stuck = c => c.last_dir === 'in' && Date.now() - Date.parse(c.last_at || 0) > 3 * 60000 && !BYE.test(String(c.last_text || '').trim());
 
 let toastT;
 function toast(m, bad) { const t = $('#toast'); t.textContent = m; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, bad ? 5000 : 2500); }
@@ -24,7 +27,7 @@ async function invoke(name, body) {
   return data;
 }
 
-const S = {me: null, kind: localStorage.getItem('chat_kind') || 'wa', flt: localStorage.getItem('chat_flt') ?? 'handoff', all: [], conv: null, msgs: [], msgsKey: ''};
+const S = {q: '', me: null, kind: localStorage.getItem('chat_kind') || 'wa', flt: localStorage.getItem('chat_flt') ?? 'handoff', all: [], conv: null, msgs: [], msgsKey: ''};
 
 /* ================= الدخول ================= */
 async function boot() {
@@ -55,16 +58,37 @@ function paintTabs() {
   document.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b.dataset.id === S.flt));
 }
 async function loadList() {
+  if (S.q) return searchList();
   try { S.all = await rpc('bot_convs', {q: '', lim: 200, pg: null, st: null}); } catch (e) { toast(e.message, true); return; }
   for (const k of ['wa', 'meta']) { const n = S.all.filter(c => kindOf(c) === k && waiting(c)).length; const b = $('#b' + k); b.textContent = n; b.hidden = !n; }
-  const list = S.all.filter(c => kindOf(c) === S.kind && (!S.flt || c.bot_handoff))
+  const nStuck = S.all.filter(c => kindOf(c) === S.kind && stuck(c)).length; const bs = $('#bstuck'); bs.textContent = nStuck; bs.hidden = !nStuck;
+  const list = S.all.filter(c => kindOf(c) === S.kind && (!S.flt || (S.flt === 'stuck' ? stuck(c) : c.bot_handoff)))
     .sort((a, b) => (waiting(b) - waiting(a)) || (Date.parse(b.last_at || 0) - Date.parse(a.last_at || 0)));
   $('#list').innerHTML = list.map(c => `<div class="it ${S.conv === c.id ? 'sel' : ''}" data-act="open" data-id="${c.id}">
       <div class="av" style="background:${color(c.customer || c.id)}">${esc((c.customer || 'ز').trim()[0] || 'ز')}</div>
       <div class="c"><b>${esc(c.customer || 'زبون')}</b><span>${esc(plain(c.last_text))}</span></div>
-      <div class="r">${ago(c.last_at)}<br>${waiting(c) ? '<span class="wait">مستني رد</span>' : c.bot_handoff ? '<span class="wait" style="background:#eef1ee;color:#3c4741">محوّلة</span>' : `<small>${esc(c.channel === 'إنستغرام' ? 'إنستا' : c.channel === 'ماسنجر' ? 'ماسنجر' : '')}</small>`}</div></div>`).join('')
-    || `<div class="empty">${S.flt ? '👌 ما في زباين محوّلين هلأ<br><small>البوت شغّال على الباقي. لما يحوّل حدا رح يطلع هون ويجيكي إشعار.</small>' : 'ما في محادثات بآخر 7 أيام'}</div>`;
+      <div class="r">${ago(c.last_at)}<br>${waiting(c) || stuck(c) ? '<span class="wait">مستني رد</span>' : c.bot_handoff ? '<span class="wait" style="background:#eef1ee;color:#3c4741">محوّلة</span>' : `<small>${esc(c.channel === 'إنستغرام' ? 'إنستا' : c.channel === 'ماسنجر' ? 'ماسنجر' : '')}</small>`}</div></div>`).join('')
+    || `<div class="empty">${S.flt === 'stuck' ? '👌 ما في زباين عالقين<br><small>كل زبون بعت رسالة انرد عليه.</small>' : S.flt ? '👌 ما في زباين محوّلين هلأ<br><small>البوت شغّال على الباقي. لما يحوّل حدا رح يطلع هون ويجيكي إشعار.</small>' : 'ما في محادثات بآخر 7 أيام'}</div>`;
 }
+
+
+/* ================= البحث برقم أو اسم ================= */
+let qT;
+async function searchList() {
+  const q = S.q; let list;
+  try { list = await rpc('chat_search', {q}); } catch (e) { toast(e.message, true); return; }
+  if (q !== S.q) return;
+  $('#list').innerHTML = list.map(c => `<div class="it ${S.conv === c.id ? 'sel' : ''}" data-act="openAny" data-id="${c.id}" data-k="${kindOf(c)}">
+      <div class="av" style="background:${color(c.customer || c.id)}">${esc((c.customer || 'ز').trim()[0] || 'ز')}</div>
+      <div class="c"><b>${esc(c.customer || 'زبون')}</b><span>${esc(plain(c.last_text))}</span></div>
+      <div class="r">${ago(c.last_at)}<br><small>${esc(c.channel === 'إنستغرام' ? 'إنستا' : c.channel || '')}</small></div></div>`).join('')
+    || '<div class="empty">ما لقيت زبون بهالرقم أو الاسم<br><small>جرّبي آخر 6 أرقام من الرقم</small></div>';
+}
+document.addEventListener('input', e => {
+  if (e.target.id !== 'q') return;
+  clearTimeout(qT);
+  qT = setTimeout(() => { S.q = e.target.value.trim(); document.querySelector('.chips').hidden = !!S.q; if (S.q.length === 1) return; loadList(); }, 400);
+});
 
 /* ================= المحادثة ================= */
 async function openConv(id) {
@@ -136,6 +160,7 @@ const A = {
   tab: k => { S.kind = k; localStorage.setItem('chat_kind', k); S.conv = null; $('#body').classList.remove('open'); $('#chatp').innerHTML = '<div class="empty">اختاري محادثة</div>'; history.replaceState(null, '', '#' + k); paintTabs(); loadList(); },
   flt: f => { S.flt = f; localStorage.setItem('chat_flt', f); paintTabs(); loadList(); },
   open: id => openConv(id),
+  openAny: (id, el) => { if (el.dataset.k !== S.kind) { S.kind = el.dataset.k; localStorage.setItem('chat_kind', S.kind); paintTabs(); } openConv(id); },
   back: () => { S.conv = null; $('#body').classList.remove('open'); history.replaceState(null, '', '#' + S.kind); loadList(); },
   send: async (_, el) => {
     const ta = $('#reply'), text = ta?.value.trim(); if (!text) return;
