@@ -230,6 +230,7 @@ Object.assign(A, {
     const ta = $('#reply'); const text = ta?.value.trim(); if (!text) { toast('اكتب الرد أول', true); return; }
     const c = ui.convData;
     if (!c || c.page_id === 'test' || c.channel === 'تجربة') await db.rpc('record_reply', {cid: id, txt: text});
+    else if (c.channel === 'واتساب') await db.fn('bot-agent', {action: 'wa_send', conv_id: id, text});   // واتساب: بيتبعت من رقم الـ API
     else await db.fn('meta-send', {conv_id: id, text});
     ta.value = ''; await K.render(); const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; refreshBadges();
   },
