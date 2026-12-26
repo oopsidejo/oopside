@@ -17,7 +17,7 @@ const NAV_MER = [['حسابي', ['dlvmdash', 'dlvmparcels', 'dlvmclosed', 'dlvms
 const NAV_DRV = [['شغلي', ['dlvdrv', 'dlvdstmt']]];
 NAVS.dlv = NAV_STAFF;
 Object.assign(SEC_NAME, {dlv: 'شركة التوصيل (الفرع)', dlvdash: 'ملخص التوصيل', dlvparcels: 'الطرود', dlvstmt: 'الكشوفات المالية', dlvmerch: 'التجار والأسعار',
-  dlvdrivers: 'المناديب والعمولات', dlvzones: 'المناطق', dlvexport: 'تصدير لشركات ثانية', dlvpartners: 'ربط API بشركات', dlvset: 'إعدادات التوصيل',
+  dlvdrivers: 'المناديب والعمولات', dlvzones: 'المناطق', dlvexport: 'تصدير لشركات ثانية', dlvpartners: 'شركات التوصيل التانية', dlvset: 'إعدادات التوصيل',
   dlvclosed: 'الطلبات المكتملة', dlvmclosed: 'طرودي المكتملة', dlvmdash: 'ملخصي', dlvmparcels: 'طرودي', dlvmstmt: 'كشوفاتي', dlvdrv: 'مهامي', dlvdstmt: 'كشوفاتي'});
 if (!SECTIONS.some(s => s[0] === 'dlv')) SECTIONS.push(['dlv', 'شركة التوصيل (الفرع)']);
 ['dlvdash', 'dlvparcels', 'dlvclosed', 'dlvstmt', 'dlvmerch', 'dlvdrivers', 'dlvzones', 'dlvexport'].forEach(k => ALIAS[k] = 'dlv');
@@ -26,7 +26,7 @@ if (!SECTIONS.some(s => s[0] === 'dlv')) SECTIONS.push(['dlv', 'شركة الت�
 ['dlvdrv', 'dlvdstmt'].forEach(k => ALIAS[k] = 'dlvdrv');
 TEMPLATES['موظف توصيل'] = {dlv: 'edit'}; TPL_DESC['موظف توصيل'] = 'فرع التوصيل كامل: الطرود والطباعة والمناديب والكشوفات (بدون حذف أو إعدادات)';
 TEMPLATES['محاسب توصيل'] = {dlv: 'view'}; TPL_DESC['محاسب توصيل'] = 'فرع التوصيل عرض فقط: الطرود والكشوفات والتقارير';
-const EDIT_ACTS = ['dlBulkSt', 'dlBulkDrv', 'dlScan', 'dlMerch', 'dlPrices', 'dlDrv', 'dlZone', 'dlZones', 'dlTpl', 'dlTplDel', 'dlMkSt', 'dlStatus', 'dlPartnerSend'];
+const EDIT_ACTS = ['dlBulkSt', 'dlBulkDrv', 'dlScan', 'dlMerch', 'dlPrices', 'dlDrv', 'dlZone', 'dlZones', 'dlTpl', 'dlTplDel', 'dlMkSt', 'dlStatus', 'dlPartnerSend', 'dlAssignPartner', 'dlHold', 'dlMkSt2'];
 EDIT_ACTS.forEach(a => ACT_SEC[a] = 'dlv');
 ['dlLogin', 'dlPartner', 'dlPartnerTest', 'dlSaveSet', 'dlDelSt'].forEach(a => ACT_SEC[a] = 'dlvadm');
 K.liveIgnore.add('dlv_parcels'); K.liveIgnore.add('dlv_statements');
@@ -55,6 +55,9 @@ async function loadRefs() {
     isStaff() ? db.q('dlv_export_tpls', {order: ['id', true]}).catch(() => []) : []]);
   ST.dlv = {set: set[0] || {}, zones, merchants, drivers, partners: partners || [], tpls: tpls || []};
 }
+// جروبات الواتساب (من جسر الواتساب بجهاز المكتب) لاختيار جروب كل شركة/مندوب
+async function waGroups() { const g = await db.rpc('dlv_wa_groups_list', {}).catch(() => []); return Array.isArray(g) ? g : []; }
+const waJid = ph => { const d = String(ph || '').replace(/\D/g, '').replace(/^00/, '').replace(/^07/, '9627'); return /^9627[789]\d{7}$/.test(d) ? d + '@s.whatsapp.net' : null; };
 const D = () => ST.dlv || {set: {}, zones: [], merchants: [], drivers: [], partners: [], tpls: []};
 
 /* ================= ثوابت ومساعدات ================= */
@@ -67,7 +70,8 @@ const isRet = p => ['rejected', 'cancelled'].includes(p.status);
 // الحالة كاملة: مكتمل / مكتمل راجع / تم تسليم المرتجع للتاجر / أو الحالة العادية
 const spP = p => p.closed_at ? (isRet(p) ? pill('✔ مكتمل راجع', '') : pill('✔ مكتمل', 'good'))
   : isRet(p) && (p.returned_at || p.return_statement_id) ? pill('↩ تم تسليم المرتجع للتاجر', 'info')
-  : p.status === 'edited' && /^❌/.test(p.last_note || '') ? pill('❌ ملغي — اسحبه من المطبوع', 'bad') : sp(p.status);   // الزبون لغى بعد الطباعة
+  : p.status === 'edited' && /^❌/.test(p.last_note || '') ? pill('❌ ملغي — اسحبه من المطبوع', 'bad')
+  : p.return_hold ? sp(p.status) + ' ' + pill('⛔ مرفوض استلامه', 'bad') : sp(p.status);   // الشركة خلّت الزبون يعاين بدون موافقتنا   // الزبون لغى بعد الطباعة
 const SERV = {normal: 'عادي', express: 'مستعجل', exchange: 'تبديل'};
 const SRC = {admin: 'الإدارة', merchant: 'التاجر', api: 'API', import: 'استيراد'};
 const INSP = {view: 'يسمح بالمعاينة', open: 'يسمح بالفتح والتجربة', forbidden: 'ممنوع المعاينة'};
@@ -234,7 +238,7 @@ async function parcelsView() {
       <label class="fld"><span>التحصيل من</span><input type="number" data-fs="cod_min" value="${esc(f.cod_min)}"></label>
       <label class="fld"><span>التحصيل إلى</span><input type="number" data-fs="cod_max" value="${esc(f.cod_max)}"></label>
       ${sel1('نوع الخدمة', 'service', SERV, f.service)}${sel1('مصدر الطرد', 'source', SRC, f.source)}
-      ${sel1('المعاينة', 'inspection', INSP, f.inspection)}${sel1('التعامل مع الطرد', 'flag', FLAGS, f.flag)}
+      ${sel1('المعاينة', 'inspection', INSP, f.inspection)}${sel1('التعامل مع الطرد', 'flag', {...FLAGS, return_hold: '⛔ مرفوض استلامه (معلّق)'}, f.flag)}
       ${staff ? sel1('التعيين', 'assigned', {yes: 'معيّن لمندوب', no: 'بدون مندوب'}, f.assigned) : ''}
       ${sel1('تسوية المندوب', 'driver_settled', {yes: 'مسوّى', no: 'غير مسوّى'}, f.driver_settled)}
       ${sel1('الدفع للتاجر', 'merchant_paid', {yes: 'مدفوع', no: 'غير مدفوع'}, f.merchant_paid)}
@@ -254,7 +258,9 @@ async function parcelsView() {
       <select class="inl" data-dchg="bulkDrv"><option value="">تعيين مندوب…</option><option value="none">إلغاء التعيين</option>${D().drivers.filter(d => d.active).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>` : ''}
     <button class="btn sm" data-act="dlPrintSel">🖨 طباعة البوالص</button>
     <button class="btn sm" data-act="dlExport">⇩ تصدير Excel</button>
-    ${edit && D().partners.some(p => p.active) ? '<button class="btn sm" data-act="dlPartnerSend">↗ إرسال لشركة (API)</button>' : ''}
+    ${edit && D().partners.some(p => p.active && p.kind !== 'manual') ? '<button class="btn sm" data-act="dlPartnerSend">↗ إرسال لشركة (API)</button>' : ''}
+    ${edit && D().partners.some(p => p.active && p.kind === 'manual') ? '<button class="btn sm" data-act="dlAssignPartner">↗ تحويل لشركة توصيل (يدوي)</button>' : ''}
+    ${edit ? '<button class="btn sm" data-act="dlHold">⛔ مرفوض استلامه</button>' : ''}
     <button class="btn sm ghost" data-act="dlSelNone">إلغاء التحديد</button>
   </div>` +
   (groups ? groupTable(groups, st.group, staff, mer) : table(cols, rows, 'ما في طرود بهالفلتر') +
@@ -312,6 +318,7 @@ document.addEventListener('change', async e => {
     if (k === 'zact') { await db.upd('dlv_zones', {id: N(t.dataset.id)}, {active: t.checked}); const z = zObj(t.dataset.id); if (z) z.active = t.checked; return; }
     if (k === 'stParty') { SF.party = t.value; SF.picked = null; return rer(); }
     if (k === 'stInc') { SF.inc = t.checked; SF.picked = null; return rer(); }
+    if (k === 'hParty' || k === 'hFrom' || k === 'hTo') { SF[k] = t.value; return rer(); }
     if (k === 'stPick') { const id = N(t.value); t.checked ? SF.picked.add(id) : SF.picked.delete(id); return rer(); }
     if (k === 'stAll') { (SF.list || []).forEach(p => t.checked ? SF.picked.add(p.id) : SF.picked.delete(p.id)); return rer(); }
   } catch (x) { toast(K.arabicErr(x), true); }
@@ -643,6 +650,7 @@ function renderLabels(list, size) {
   setTimeout(() => { try { window.print(); } catch (e) {} }, 450);
 }
 async function printStatement(st) {
+  if (K2.includes(st.kind)) return printStatement2(st);
   const list = await parcelsByIds(st.parcel_ids || []);
   const set = D().set;
   pageCss('@page{size:A4;margin:10mm}');
@@ -660,6 +668,33 @@ async function printStatement(st) {
     <div class="ps-s">${sums.map(([l, v]) => `<div><span>${l}</span><b>${jd(v)}</b></div>`).join('')}</div>${st.note ? `<p>ملاحظة: ${esc(st.note)}</p>` : ''}
     <div class="ps-sig"><span>توقيع المستلم ..................</span><span>توقيع الشركة ..................</span></div></div>`;
   showPrint(a, bar, `${kind} #${st.id}`);
+}
+
+// كشوفات الإرسال / الاستلام / حساب الشركة: مفصّلة (التحصيل، أجرتهم، الصافي، والمعلّق)
+async function printStatement2(st) {
+  const list = (await parcelsByIds(st.parcel_ids || [])).sort((a, b) => a.number - b.number), set = D().set, k = st.kind;
+  pageCss('@page{size:A4;margin:10mm}');
+  const title = {send: 'كشف إرسال طرود', recv: 'كشف استلام رواجع', pacc: 'كشف حساب مع شركة التوصيل'}[k];
+  const who = st.party_type === 'driver' ? 'المندوب' : 'شركة التوصيل', party = st.party_type === 'driver' ? dName(st.party_id) : pName(st.party_id);
+  const codOf = p => k === 'pacc' ? (p.status === 'delivered' ? N(p.collected_amount ?? p.cod_amount) : 0) : N(p.cod_amount);
+  const feeOf = p => k === 'pacc' ? pfee(p) : k === 'send' ? sendFee(p) : 0;
+  const cols = [['رقم الطرد', p => p.number + (p.partner_ref ? ' / ' + p.partner_ref : '')], ['المستلم', p => p.receiver_name], ['الموبايل', p => p.receiver_phone], ['المنطقة', p => zName(p.zone_id)],
+    ['المحتوى', p => (p.items || '') + (N(p.qty) > 1 ? ' ×' + p.qty : '')], ...(k === 'send' ? [] : [['الحالة', p => sl(p.status)]]), ['التحصيل', p => fmt(codOf(p))],
+    ...(k === 'recv' ? [['السبب', p => p.last_note || '']] : [['أجرتهم', p => fmt(feeOf(p))], ['الصافي', p => fmt(codOf(p) - feeOf(p))]])];
+  const del = list.filter(p => p.status === 'delivered').length;
+  const sums = k === 'send' ? [['عدد الطرود', list.length, 1], ['مجموع التحصيل', st.total_cod], ['أجرة التوصيل', st.total_fees], ['المتوقع يرجعلنا (إذا انسلّموا كلهم)', st.net]]
+    : k === 'recv' ? [['عدد الرواجع المستلمة', list.length, 1], ['قيمتها', st.total_cod]]
+    : [['المسلّم', del, 1], ['المرفوض', list.length - del, 1], ['مجموع التحصيل', st.total_cod], ['أجرة التوصيل', st.total_fees], ['المطلوب من ' + who + ' إلنا', st.net]];
+  const hold = st.extra?.hold || [];
+  const [a, bar] = printArea('stmt');
+  a.innerHTML = `<div class="ps"><div class="ps-h"><div><h2>${esc(set.company_name || '')}</h2><small>${esc(set.company_phone || '')}</small></div>
+    <div><h3>${title} #${st.id}</h3><div>${who}: <b>${esc(party)}</b></div><div>${fmtDT(st.created_at)} · ${list.length} طرد${st.created_by ? ' · ' + esc(st.created_by) : ''}</div></div></div>
+    <table><thead><tr><th>#</th>${cols.map(c => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map((p, i) => `<tr><td>${i + 1}</td>${cols.map(c => `<td>${esc(c[1](p))}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <div class="ps-s">${sums.map(([l, v, n]) => `<div><span>${l}</span><b>${n ? v : jd(v)}</b></div>`).join('')}</div>
+    ${hold.length ? `<p><b>⛔ طرود مرفوض استلامها (الشركة خلّت الزبون يعاين بدون موافقتنا) — معلّقة ومش محسوبة بهالكشف:</b><br>${hold.map(h => `${h.number} (${jd(h.cod)})${h.note ? ' — ' + esc(h.note) : ''}`).join('<br>')}</p>` : ''}
+    ${st.note ? `<p>ملاحظة: ${esc(st.note)}</p>` : ''}
+    <div class="ps-sig"><span>${k === 'recv' ? 'المستلم (نحن)' : 'المستلم (' + who + ')'} ..................</span><span>${k === 'recv' ? 'المسلّم (' + who + ')' : 'المسلّم (نحن)'} ..................</span></div></div>`;
+  showPrint(a, bar, `${title} #${st.id}`);
 }
 
 /* ================= تصدير Excel لشركات ثانية ================= */
@@ -736,8 +771,38 @@ function tplForm(t) {
 }
 
 /* ================= الكشوفات ================= */
-const SF = {tab: 'driver', party: '', inc: false, picked: null, list: null};
-const KINDS = {driver: 'تحصيل المناديب', merchant: 'الدفع للتجار', returns: 'كشوفات الرواجع'};
+const SF = {tab: 'driver', party: '', inc: false, picked: null, list: null, hParty: '', hFrom: '', hTo: ''};
+const KINDS = {driver: 'تحصيل المناديب', merchant: 'الدفع للتجار', returns: 'كشوفات الرواجع', send: '📤 إرسال لشركة/مندوب', recv: '📥 استلام رواجع', pacc: '🧾 حسابنا مع الشركة (كتاجر)'};
+const K2 = ['send', 'recv', 'pacc'];
+// الجهة بالأنواع الجديدة: شركة (p:ID) أو مندوب (d:ID)
+const pName = id => byId(D().partners, id)?.name || '—';
+const partyName = s => K2.includes(s.kind) ? (s.party_type === 'driver' ? '🛵 ' + dName(s.party_id) : '🚚 ' + pName(s.party_id)) : s.kind === 'driver' ? dName(s.party_id) : mName(s.party_id);
+const pfee = p => p.partner_id ? (p.status === 'delivered' ? N(p.partner_fee ?? byId(D().partners, p.partner_id)?.fee) : p.status === 'rejected' ? N(byId(D().partners, p.partner_id)?.rejected_fee) : 0) : N(p.driver_commission);
+const sendFee = p => p.partner_id ? N(p.partner_fee ?? byId(D().partners, p.partner_id)?.fee) : N(p.driver_commission);
+async function stmt2View(edit) {
+  const k = SF.tab, ext = [...D().partners.filter(x => x.active).map(x => ['p:' + x.id, '🚚 ' + x.name]), ...(k === 'pacc' ? [] : D().drivers.filter(x => x.active).map(x => ['d:' + x.id, '🛵 ' + x.name]))];
+  let pend = '';
+  if (SF.party) {
+    const [ty, id] = SF.party.split(':'), type = ty === 'd' ? 'driver' : 'partner';
+    const list = SF.list = await db.rpc('dlv_pending2', {p_kind: k, p_type: type, p_party: N(id)});
+    const hold = await db.q('dlv_parcels', {eq: {return_hold: true, [type === 'driver' ? 'driver_id' : 'partner_id']: N(id)}, limit: 200}).catch(() => []);
+    if (!SF.picked) SF.picked = new Set(list.map(p => p.id));
+    const ch = list.filter(p => SF.picked.has(p.id)), del = ch.filter(p => p.status === 'delivered');
+    const cod = k === 'pacc' ? del.reduce((a, p) => a + N(p.collected_amount ?? p.cod_amount), 0) : ch.reduce((a, p) => a + N(p.cod_amount), 0);
+    const fees = ch.reduce((a, p) => a + (k === 'pacc' ? pfee(p) : k === 'send' ? sendFee(p) : 0), 0);
+    pend = `<p class="note">${k === 'send' ? 'الطرود اللي طلعت معهم ولسا ما انعملها كشف إرسال. اطبعه ووقّعه مع المندوب أو الشركة لما يستلموا.' : k === 'recv' ? 'المرفوض والملغي اللي رجع منهم. الطرود «⛔ مرفوض استلامه» مش هون: بتضل معلّقة لحد ما تتفقوا.' : 'المسلّم والمرفوض اللي لسا ما تحاسبنا عليه معهم: التحصيل ناقص أجرتهم = المطلوب منهم إلنا.'}</p>` +
+      table([{h: `<input type="checkbox" data-dchg="stAll" ${ch.length === list.length && list.length ? 'checked' : ''} aria-label="الكل">`, f: p => `<input type="checkbox" data-dchg="stPick" value="${p.id}" ${SF.picked.has(p.id) ? 'checked' : ''}>`},
+        {h: 'رقم الطرد', f: p => p.number + (p.partner_ref ? `<br><small class="m">${esc(p.partner_ref)}</small>` : '')}, {h: 'المستلم', f: p => esc(p.receiver_name)}, {h: 'المنطقة', f: p => esc(zName(p.zone_id))},
+        {h: 'الحالة', f: p => sp(p.status)}, {h: 'التحصيل', f: p => jd(k === 'pacc' ? (p.status === 'delivered' ? (p.collected_amount ?? p.cod_amount) : 0) : p.cod_amount)},
+        ...(k === 'recv' ? [{h: 'السبب', f: p => esc(p.last_note || '')}] : [{h: 'أجرتهم', f: p => jd(k === 'pacc' ? pfee(p) : sendFee(p))}, {h: 'الصافي', f: p => `<b>${jd(k === 'pacc' ? (p.status === 'delivered' ? N(p.collected_amount ?? p.cod_amount) : 0) - pfee(p) : N(p.cod_amount) - sendFee(p))}</b>`}])], list, 'ما في طرود معلّقة ✓') +
+      (hold.length ? `<div class="card dl-hold"><b>⛔ طرود مرفوض استلامها معهم (${hold.length}) — معلّقة لحد ما تتفقوا، وما بتنحسب بالكشف:</b> ${hold.map(p => `<span class="chip">${p.number} · ${jd(p.cod_amount)}${p.return_hold_note ? ' — ' + esc(p.return_hold_note) : ''}</span>`).join(' ')}</div>` : '') +
+      `<div class="dl-stbox">${k === 'send' ? `<span>عدد الطرود <b>${ch.length}</b></span><span>مجموع التحصيل <b>${jd(cod)}</b></span><span>أجرتهم <b>${jd(fees)}</b></span><span class="big">المتوقع يرجعلنا <b>${jd(cod - fees)}</b></span>`
+        : k === 'recv' ? `<span>عدد الرواجع <b>${ch.length}</b></span><span class="big">قيمتها <b>${jd(cod)}</b></span>`
+        : `<span>المسلّم <b>${del.length}</b> · المرفوض <b>${ch.length - del.length}</b></span><span>التحصيل <b>${jd(cod)}</b></span><span>أجرتهم <b>${jd(fees)}</b></span><span class="big">المطلوب منهم <b>${jd(cod - fees)}</b></span>`}
+        <input class="inl" id="dlStNote" placeholder="ملاحظة على الكشف (اختياري)">${edit ? `<button class="btn pri" data-act="dlMkSt2" ${ch.length ? '' : 'disabled'}>إنشاء الكشف وطباعته (${ch.length})</button>` : ''}</div>`;
+  }
+  return `<div class="card"><div class="row"><label class="dl-inl">الشركة / المندوب <select class="inl" data-dchg="stParty"><option value="">اختر…</option>${ext.map(([v, n]) => `<option value="${v}" ${v === SF.party ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label></div>${pend}</div>`;
+}
 V.dlvstmt = V.dlvmstmt = V.dlvdstmt = async () => {
   const role = R(), edit = role === 'staff';
   if (!isStaff()) {
@@ -746,7 +811,8 @@ V.dlvstmt = V.dlvmstmt = V.dlvdstmt = async () => {
   }
   const parties = SF.tab === 'driver' ? D().drivers : D().merchants;
   let pend = '';
-  if (SF.party) {
+  if (K2.includes(SF.tab)) pend = await stmt2View(edit);
+  else if (SF.party) {
     const list = SF.list = await db.rpc('dlv_pending', {kind: SF.tab, party: N(SF.party), include_unsettled: SF.inc});
     if (!SF.picked) SF.picked = new Set(list.map(p => p.id));
     const ch = list.filter(p => SF.picked.has(p.id)), del = ch.filter(p => p.status === 'delivered');
@@ -763,15 +829,23 @@ V.dlvstmt = V.dlvmstmt = V.dlvdstmt = async () => {
         : `<span class="big">عدد الرواجع <b>${ch.length}</b></span>`}
         <input class="inl" id="dlStNote" placeholder="ملاحظة على الكشف (اختياري)">${edit ? `<button class="btn pri" data-act="dlMkSt" ${ch.length ? '' : 'disabled'}>إنشاء الكشف (${ch.length})</button>` : ''}</div>`;
   }
-  const hist = await db.q('dlv_statements', {eq: {kind: SF.tab}, order: ['id', false], limit: 100});
+  let hist = await db.q('dlv_statements', {eq: {kind: SF.tab}, order: ['id', false], limit: 500});
+  // فلتر الكشوفات المحفوظة: الجهة والتاريخ
+  const hp = [...new Map(hist.map(x => [(x.party_type || '') + ':' + x.party_id, partyName(x)])).entries()];
+  hist = hist.filter(x => (!SF.hParty || (x.party_type || '') + ':' + x.party_id === SF.hParty)
+    && (!SF.hFrom || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Amman'}) >= SF.hFrom)
+    && (!SF.hTo || new Date(x.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Amman'}) <= SF.hTo));
+  const hf = `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px"><select class="inl" data-dchg="hParty"><option value="">كل الجهات</option>${hp.map(([v, n]) => `<option value="${esc(v)}" ${v === SF.hParty ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    <label class="dl-inl">من <input class="inl" type="date" data-dchg="hFrom" value="${esc(SF.hFrom)}"></label><label class="dl-inl">لـ <input class="inl" type="date" data-dchg="hTo" value="${esc(SF.hTo)}"></label>
+    <small class="m">${hist.length} كشف · تحصيل ${jd(hist.reduce((a, x) => a + N(x.total_cod), 0))} · صافي ${jd(hist.reduce((a, x) => a + N(x.net), 0))}</small></div>`;
   return head('الكشوفات المالية', 'آخر اليوم: كشف تحصيل لكل مندوب، وبعدها كشف دفع للتاجر، وكشف رواجع للمرفوض') +
     `<div class="chips">${Object.entries(KINDS).map(([k, v]) => `<button class="chip ${SF.tab === k ? 'on' : ''}" data-act="dlStTab" data-id="${k}">${v}</button>`).join('')}</div>
-    <div class="card"><div class="row"><label class="dl-inl">${SF.tab === 'driver' ? 'المندوب' : 'التاجر'} <select class="inl" data-dchg="stParty"><option value="">اختر…</option>${parties.map(x => `<option value="${x.id}" ${String(x.id) === SF.party ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      ${SF.tab === 'merchant' ? `<label class="ck"><input type="checkbox" data-dchg="stInc" ${SF.inc ? 'checked' : ''}><span>تضمين طرود لسا ما تسوّت مع المندوب</span></label>` : ''}</div>${pend}</div>
-    <div class="card"><h2>الكشوفات السابقة</h2>${stTable(hist)}</div>`;
+    ${K2.includes(SF.tab) ? pend : `<div class="card"><div class="row"><label class="dl-inl">${SF.tab === 'driver' ? 'المندوب' : 'التاجر'} <select class="inl" data-dchg="stParty"><option value="">اختر…</option>${parties.map(x => `<option value="${x.id}" ${String(x.id) === SF.party ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      ${SF.tab === 'merchant' ? `<label class="ck"><input type="checkbox" data-dchg="stInc" ${SF.inc ? 'checked' : ''}><span>تضمين طرود لسا ما تسوّت مع المندوب</span></label>` : ''}</div>${pend}</div>`}
+    <div class="card"><h2>الكشوفات السابقة — ${KINDS[SF.tab]}</h2>${hf}${stTable(hist)}</div>`;
 };
 function stTable(list) {
-  return table([{h: '#', f: s => s.id}, {h: 'النوع', f: s => KINDS[s.kind]}, {h: 'الجهة', f: s => esc(s.kind === 'driver' ? dName(s.party_id) : mName(s.party_id))},
+  return table([{h: '#', f: s => s.id}, {h: 'النوع', f: s => KINDS[s.kind]}, {h: 'الجهة', f: s => esc(partyName(s))},
     {h: 'طرود', f: s => (s.parcel_ids || []).length}, {h: 'التحصيل', f: s => jd(s.total_cod)}, {h: 'رسوم / عمولة', f: s => jd(s.kind === 'driver' ? s.total_commission : s.total_fees)},
     {h: 'الصافي', f: s => `<b>${jd(s.net)}</b>`}, {h: 'التاريخ', f: s => fmtDT(s.created_at)},
     {h: '', f: s => `<button class="btn sm" data-act="dlStPrint" data-id="${s.id}">🖨 طباعة</button>${isAdmin() ? ` <button class="btn sm ghost" data-act="dlDelSt" data-id="${s.id}">حذف</button>` : ''}`}], list, 'ما في كشوفات لسا');
@@ -885,9 +959,11 @@ V.dlvpartners = async () => {
   return head('ربط API بشركات توصيل', 'لما يكون عندك طرود لمنطقة ما بتغطيها: حددها من قائمة الطرود واضغط «إرسال لشركة (API)». الشركة بترجع تحدّث الحالة على رابط الـ Webhook.', '<button class="btn pri" data-act="dlPartner">+ شركة</button>') +
     table([{h: 'الشركة', f: p => `<b>${esc(p.name)}</b>`}, {h: 'رابط الإرسال', f: p => `<small dir="ltr">${esc(p.push_url || (p.kind === 'logestechs' ? 'apisv5.logestechs.com' : '—'))}</small>`, c: 'wrap'},
       {h: 'رابط تحديث الحالات', f: p => p.kind === 'logestechs' ? '<small class="m">بينبعت لحاله مع كل طرد ✓</small>' : `<small dir="ltr" class="brk">${esc(`${base}?partner=${p.id}&secret=${p.webhook_secret}`)}</small>`, c: 'wrap'},
-      {h: 'النوع', f: p => p.kind === 'logestechs' ? pill('Logestechs', 'brand') : pill('عام')}, {h: 'الحالة', f: p => pill(p.active ? 'فعّالة' : 'موقوفة', p.active ? 'good' : '')},
+      {h: 'النوع', f: p => p.kind === 'logestechs' ? pill('Logestechs', 'brand') : p.kind === 'manual' ? pill('يدوي (بدون API)', 'info') : pill('عام')},
+      {h: 'أجرتها علينا', f: p => `${jd(p.fee)}${N(p.rejected_fee) ? `<br><small class="m">المرفوض ${jd(p.rejected_fee)}</small>` : ''}`},
+      {h: 'جروب المتابعة', f: p => p.wa_group_id ? `<small>${esc(p.wa_group_name || p.wa_group_id)}</small>` : '<small class="m">جروب التوصيل الأساسي</small>'}, {h: 'الحالة', f: p => pill(p.active ? 'فعّالة' : 'موقوفة', p.active ? 'good' : '')},
       {h: '', f: p => `<button class="btn sm" data-act="dlPartner" data-id="${p.id}">تعديل</button>${p.kind === 'logestechs' ? ` <button class="btn sm" data-act="dlPartnerTest" data-id="${p.id}">🔎 فحص الاتصال</button>` : ''}`}], ps, 'ما في شركات مربوطة') +
-    '<p class="note">إذا الشركة ما عندها API، استخدم «تصدير Excel» بقالبها وارفع الملف على حسابك عندهم.</p>';
+    '<p class="note">إذا الشركة ما عندها API: اعملها بنوع «يدوي»، وحوّلها الطرود من قائمة الطرود بزر «تحويل لشركة توصيل (يدوي)»، وغيّر حالاتها بإيدك. وكل شركة إلها جروب واتساب بيتابع الطرود اللي معها.</p>';
 };
 V.dlvset = async () => {
   const s = D().set = (await db.q('dlv_settings', {eq: {id: 1}}))[0] || {};
@@ -974,11 +1050,34 @@ Object.assign(A, {
   dlTplDel: async (id, b) => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟'; return; } await db.del('dlv_export_tpls', {id}); toast('انحذف القالب'); rer(); },
   dlScan: () => scanStation(),
   dlImport: () => importForm(),
-  dlStTab: k => { SF.tab = k; SF.party = ''; SF.picked = null; rer(); },
+  dlStTab: k => { SF.tab = k; SF.party = ''; SF.picked = null; SF.hParty = ''; rer(); },
   dlMkSt: async () => {
     const ids = [...(SF.picked || [])]; if (!ids.length) return;
     const st = await db.rpc('dlv_make_statement', {p_kind: SF.tab, p_party: N(SF.party), p_ids: ids, p_note: $('#dlStNote')?.value || null});
     toast('انعمل الكشف #' + st.id); SF.picked = null; await rer(); printStatement(st);
+  },
+  dlMkSt2: async () => {
+    const ids = [...(SF.picked || [])]; if (!ids.length || !SF.party) return;
+    const [ty, id] = SF.party.split(':');
+    const st = await db.rpc('dlv_make_statement2', {p_kind: SF.tab, p_type: ty === 'd' ? 'driver' : 'partner', p_party: N(id), p_ids: ids, p_note: $('#dlStNote')?.value || null});
+    toast('انعمل الكشف #' + st.id); SF.picked = null; await rer(); printStatement(st);
+  },
+  dlAssignPartner: async () => {
+    const ids = await selIds(), ps = D().partners.filter(p => p.active && p.kind === 'manual');
+    if (!ids.length) return;
+    openForm(`تحويل ${ids.length} طرد لشركة توصيل`, [{k: 'p', l: 'الشركة', t: 'select', opts: ps.map(p => [p.id, `${p.name} (أجرتها ${N(p.fee)} د.أ)`]), wide: 1},
+      {k: 'i', l: '', t: 'info', html: '<p class="note">الطرود بتصير «قيد التوصيل» معهم، وحالاتها بتغيّرها إنت (تم التسليم / راجع). بعدها من «الكشوفات المالية» ← «📤 إرسال» اطبع كشف الإرسال ووقّعه معهم.</p>'}], null, async v => {
+      const n = await db.rpc('dlv_assign_partner', {ids, pid: N(v.p)});
+      toast(`انحوّل ${n} طرد${ids.length - n ? ` — ${ids.length - n} ما انحوّلوا (طالعين أو مع شركة تانية)` : ''}`, ids.length - n > 0); LS.sel.clear(); LS.allSel = false; rer();
+    }, 'تحويل');
+  },
+  dlHold: async () => {
+    const ids = await selIds(); if (!ids.length) return;
+    openForm(`⛔ مرفوض استلامه (${ids.length} طرد)`, [{k: 'on', l: 'شو بدك؟', t: 'select', wide: 1, opts: [['1', '⛔ علّمه «مرفوض استلامه» — الشركة خلّت الزبون يعاين بدون موافقتنا'], ['0', '✅ شيل العلامة (اتفقنا مع الشركة)']]},
+      {k: 'note', l: 'ملاحظة (شو صار / شو اتفقتوا)', wide: 1}], {on: '1'}, async v => {
+      const n = await db.rpc('dlv_return_hold', {ids, on_: v.on === '1', note: v.note || null});
+      toast(`انحدّث ${n} طرد`); LS.sel.clear(); LS.allSel = false; rer();
+    }, 'حفظ');
   },
   dlStPrint: async id => { const [st] = await db.q('dlv_statements', {eq: {id}}); if (st) printStatement(st); },
   dlDelSt: async (id, b) => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟ الطرود بترجع معلّقة'; return; } await db.rpc('dlv_delete_statement', {p_id: N(id)}); toast('انحذف الكشف'); rer(); },
@@ -1033,14 +1132,20 @@ Object.assign(A, {
     $('#modal').hidden = false;
   },
   dlPrFill: () => { const c = $('#pr_c').value, v = $('#pr_v').value; if (!c) return; $$('[data-pz]').forEach(i => { if (i.dataset.city === c) i.value = v; }); },
-  dlDrv: id => {
+  dlDrv: async id => {
     const d = id ? byId(D().drivers, id) : null;
+    const gs = await waGroups();
     openForm(d ? 'تعديل ' + d.name : 'مندوب جديد', [{k: 'name', l: 'الاسم', req: 1}, {k: 'phone', l: 'الموبايل'}, {k: 'vehicle', l: 'المركبة'},
       {k: 'commission_type', l: 'نوع العمولة', t: 'select', opts: [['fixed', 'مبلغ ثابت لكل طرد مسلّم'], ['percent', 'نسبة % من أجرة التوصيل']]},
       {k: 'commission_value', l: 'قيمة العمولة', t: 'number', def: 1}, {k: 'rejected_commission', l: 'عمولة الطرد المرفوض', t: 'number', def: 0},
-      {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّال'], ['false', 'موقوف']]}],
-      d ? {...d, active: String(d.active)} : {active: 'true', commission_type: 'fixed'}, async v => {
-        const row = {name: v.name, phone: v.phone || null, vehicle: v.vehicle || null, commission_type: v.commission_type, commission_value: N(v.commission_value), rejected_commission: N(v.rejected_commission), active: v.active === 'true'};
+      {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّال'], ['false', 'موقوف']]},
+      {k: 'wa', l: 'متابعة الطرود اللي معه على واتساب', t: 'select', wide: 1, opts: [['', '— جروب التوصيل الأساسي —'], ['phone', '📱 رقم المندوب نفسه (محادثة خاصة)'], ...gs.map(g => [g.id, g.name])]}],
+      d ? {...d, active: String(d.active), wa: d.wa_group_id ? (d.wa_group_id.endsWith('@g.us') ? d.wa_group_id : 'phone') : ''} : {active: 'true', commission_type: 'fixed'}, async v => {
+        const pj = waJid(v.phone);
+        if (v.wa === 'phone' && !pj) return 'رقم المندوب لازم يكون أردني صحيح (07…) عشان البوت يبعتله';
+        const g = gs.find(x => x.id === v.wa);
+        const row = {name: v.name, phone: v.phone || null, vehicle: v.vehicle || null, commission_type: v.commission_type, commission_value: N(v.commission_value), rejected_commission: N(v.rejected_commission), active: v.active === 'true',
+          wa_group_id: v.wa === 'phone' ? pj : (v.wa || null), wa_group_name: v.wa === 'phone' ? 'رقم ' + v.name : (g?.name || null)};
         if (d) await db.upd('dlv_drivers', {id: d.id}, row); else await db.ins('dlv_drivers', row);
         await loadRefs(); toast('انحفظ'); rer();
       });
@@ -1070,11 +1175,14 @@ Object.assign(A, {
   dlZones: () => openForm('إضافة مناطق دفعة وحدة', [{k: 't', l: 'كل سطر: المدينة، المنطقة، السعر', t: 'textarea', rows: 10, ph: 'عمان، شفا بدران، 2.5\nالزرقاء، حي معصوم، 3'}], null, async v => {
     let n = 0; for (const line of String(v.t || '').split('\n')) { const [c, a, p] = line.split(/[،,\t]/).map(s => s?.trim()); if (!c || !a || D().zones.some(z => z.city === c && z.area === a)) continue; await db.ins('dlv_zones', {city: c, area: a, default_price: N(p || D().set.default_fee || 3)}); n++; }
     await loadRefs(); toast(`انضاف ${n} منطقة`); rer(); }),
-  dlPartner: id => {
+  dlPartner: async id => {
     const p = id ? D().partners.find(x => String(x.id) === String(id)) : null;
+    const gs = await waGroups();
     const tpl = {reference: '{{number}}', customer_name: '{{receiver_name}}', customer_phone: '{{receiver_phone}}', city: '{{city}}', area: '{{area}}', address: '{{address}}', cod: '{{cod_amount}}', notes: '{{notes}}'};
     openForm(p ? 'تعديل ' + p.name : 'شركة توصيل شريكة', [{k: 'name', l: 'اسم الشركة', req: 1},
-      {k: 'kind', l: 'نوع الربط', t: 'select', opts: [['logestechs', 'Logestechs / Trax (ربط جاهز)'], ['generic', 'شركة ثانية (قالب حقول)']]},
+      {k: 'kind', l: 'نوع الربط', t: 'select', opts: [['logestechs', 'Logestechs / Trax (ربط جاهز)'], ['generic', 'شركة ثانية (قالب حقول)'], ['manual', 'يدوي — بدون API (منحوّلها الطرود ومنغيّر حالاتها بإيدنا)']]},
+      {k: 'fee', l: 'أجرتها علينا لكل طرد مسلّم (كتاجر)', t: 'number', def: 2}, {k: 'rejected_fee', l: 'أجرتها على الطرد المرفوض', t: 'number', def: 0},
+      {k: 'wa', l: 'جروب واتساب المتابعة (البوت بيبعتلهم وبيقرأ ردودهم عن طرودهم)', t: 'select', wide: 1, opts: [['', '— جروب التوصيل الأساسي —'], ...gs.map(g => [g.id, g.name])]},
       {k: 'active', l: 'الحالة', t: 'select', opts: [['true', 'فعّالة'], ['false', 'موقوفة']]},
       {k: 'api_key', l: 'مفتاح الـ API تبعهم (X-API-Key)', wide: 1, hint: 'بتنسخه من حسابك عندهم وبتلصقه هون. ما بيشوفه غير المدير.'},
       {k: 'push_url', l: 'الرابط (فاضي = الافتراضي)', wide: 1, hint: 'Logestechs: فاضي = https://apisv5.logestechs.com/api'},
@@ -1083,15 +1191,16 @@ Object.assign(A, {
       {k: 'body', l: 'قالب الحقول JSON (للشركات الثانية)', t: 'textarea', rows: 5},
       {k: 'map', l: 'تحويل حالاتهم لحالاتنا JSON (اختياري)', t: 'textarea', rows: 3,
         hint: 'Logestechs: الحالات بتتحوّل لحالها (تم التسليم، مؤجل، راجع، ملغي…). حالاتنا: ' + SK.map(k => k + ' = ' + sl(k)).join(' · ')}],
-      {...(p || {}), kind: p?.kind || 'logestechs', active: String(p ? p.active : true), body: JSON.stringify(p?.body_template || tpl, null, 2), map: JSON.stringify(p?.status_map || {}, null, 2),
+      {...(p || {}), kind: p?.kind || 'logestechs', active: String(p ? p.active : true), fee: p?.fee ?? 2, rejected_fee: p?.rejected_fee ?? 0, wa: p?.wa_group_id || '', body: JSON.stringify(p?.body_template || tpl, null, 2), map: JSON.stringify(p?.status_map || {}, null, 2),
         addr_map: Object.entries(p?.addr_map || {}).map(([a, b]) => a + ' = ' + b).join('\n')},
       async v => {
         let body, map; try { body = JSON.parse(v.body || '{}'); map = JSON.parse(v.map || '{}'); } catch (e) { return 'صيغة JSON غير صحيحة'; }
         const addr = {}; String(v.addr_map || '').split('\n').forEach(l => { const [a, b] = l.split('='); if (a?.trim() && b?.trim()) addr[a.trim()] = b.trim(); });
         if (v.kind === 'logestechs' && !v.api_key) return 'حط مفتاح الـ API';
-        const row = {name: v.name, kind: v.kind, active: v.active === 'true', push_url: v.push_url || null, auth_header: v.auth_header || 'Authorization', api_key: v.api_key || null, body_template: body, status_map: map, addr_map: addr};
+        const g = gs.find(x => x.id === v.wa);
+        const row = {name: v.name, kind: v.kind, active: v.active === 'true', fee: N(v.fee), rejected_fee: N(v.rejected_fee), wa_group_id: v.wa || null, wa_group_name: g?.name || null, push_url: v.push_url || null, auth_header: v.auth_header || 'Authorization', api_key: v.api_key || null, body_template: body, status_map: map, addr_map: addr};
         if (p) await db.upd('dlv_partners', {id: p.id}, row); else await db.ins('dlv_partners', row);
-        await loadRefs(); toast('انحفظ. اضغط «فحص الاتصال» لتتأكد إن المفتاح شغال'); rer();
+        await loadRefs(); toast(v.kind === 'manual' ? 'انحفظت الشركة' : 'انحفظ. اضغط «فحص الاتصال» لتتأكد إن المفتاح شغال'); rer();
       });
   },
   dlPartnerTest: async id => {

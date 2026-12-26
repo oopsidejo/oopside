@@ -102,3 +102,6 @@ tr.dl-tot td{background:var(--surface-2);font-weight:600}
 
 /* عمود المنتج بقائمة الطرود: سطرين بالكثير */
 .itm{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:220px;white-space:normal;line-height:1.35;font-size:.92em}
+
+/* طرود «مرفوض استلامه» بالكشوفات */
+.dl-hold{border:1px solid #e8b4b4;background:#fff6f6;padding:10px 12px;margin-top:10px;border-radius:10px;line-height:2}
