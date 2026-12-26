@@ -71,7 +71,8 @@ const isRet = p => ['rejected', 'cancelled'].includes(p.status);
 const spP = p => p.closed_at ? (isRet(p) ? pill('✔ مكتمل راجع', '') : pill('✔ مكتمل', 'good'))
   : isRet(p) && (p.returned_at || p.return_statement_id) ? pill('↩ تم تسليم المرتجع للتاجر', 'info')
   : p.status === 'edited' && /^❌/.test(p.last_note || '') ? pill('❌ ملغي — اسحبه من المطبوع', 'bad')
-  : p.return_hold ? sp(p.status) + ' ' + pill('⛔ مرفوض استلامه', 'bad') : sp(p.status);   // الشركة خلّت الزبون يعاين بدون موافقتنا   // الزبون لغى بعد الطباعة
+  : p.return_hold ? sp(p.status) + ' ' + pill('⛔ مرفوض استلامه', 'bad')
+  : p.recv_statement_id && isRet(p) ? sp(p.status) + ' ' + pill('📥 بالمستودع', 'info') : sp(p.status);   // الشركة خلّت الزبون يعاين بدون موافقتنا   // الزبون لغى بعد الطباعة
 const SERV = {normal: 'عادي', express: 'مستعجل', exchange: 'تبديل'};
 const SRC = {admin: 'الإدارة', merchant: 'التاجر', api: 'API', import: 'استيراد'};
 const INSP = {view: 'يسمح بالمعاينة', open: 'يسمح بالفتح والتجربة', forbidden: 'ممنوع المعاينة'};
@@ -238,7 +239,7 @@ async function parcelsView() {
       <label class="fld"><span>التحصيل من</span><input type="number" data-fs="cod_min" value="${esc(f.cod_min)}"></label>
       <label class="fld"><span>التحصيل إلى</span><input type="number" data-fs="cod_max" value="${esc(f.cod_max)}"></label>
       ${sel1('نوع الخدمة', 'service', SERV, f.service)}${sel1('مصدر الطرد', 'source', SRC, f.source)}
-      ${sel1('المعاينة', 'inspection', INSP, f.inspection)}${sel1('التعامل مع الطرد', 'flag', {...FLAGS, return_hold: '⛔ مرفوض استلامه (معلّق)'}, f.flag)}
+      ${sel1('المعاينة', 'inspection', INSP, f.inspection)}${sel1('التعامل مع الطرد', 'flag', {...FLAGS, return_hold: '⛔ مرفوض استلامه (معلّق)', in_wh: '📥 رجع للمستودع', to_wh: '↩ راجع لسا ما وصل المستودع'}, f.flag)}
       ${staff ? sel1('التعيين', 'assigned', {yes: 'معيّن لمندوب', no: 'بدون مندوب'}, f.assigned) : ''}
       ${sel1('تسوية المندوب', 'driver_settled', {yes: 'مسوّى', no: 'غير مسوّى'}, f.driver_settled)}
       ${sel1('الدفع للتاجر', 'merchant_paid', {yes: 'مدفوع', no: 'غير مدفوع'}, f.merchant_paid)}
@@ -675,7 +676,7 @@ async function printStatement2(st) {
   const list = (await parcelsByIds(st.parcel_ids || [])).sort((a, b) => a.number - b.number), set = D().set, k = st.kind;
   pageCss('@page{size:A4;margin:10mm}');
   const title = {send: 'كشف إرسال طرود', recv: 'كشف استلام رواجع', pacc: 'كشف حساب مع شركة التوصيل'}[k];
-  const who = st.party_type === 'driver' ? 'المندوب' : 'شركة التوصيل', party = st.party_type === 'driver' ? dName(st.party_id) : pName(st.party_id);
+  const who = st.party_type === 'driver' ? 'المندوب' : st.party_type === 'none' ? 'الجهة' : 'شركة التوصيل', party = st.party_type === 'driver' ? dName(st.party_id) : st.party_type === 'none' ? '—' : pName(st.party_id);
   const codOf = p => k === 'pacc' ? (p.status === 'delivered' ? N(p.collected_amount ?? p.cod_amount) : 0) : N(p.cod_amount);
   const feeOf = p => k === 'pacc' ? pfee(p) : k === 'send' ? sendFee(p) : 0;
   const cols = [['رقم الطرد', p => p.number + (p.partner_ref ? ' / ' + p.partner_ref : '')], ['المستلم', p => p.receiver_name], ['الموبايل', p => p.receiver_phone], ['المنطقة', p => zName(p.zone_id)],
@@ -776,7 +777,7 @@ const KINDS = {driver: 'تحصيل المناديب', merchant: 'الدفع لل
 const K2 = ['send', 'recv', 'pacc'];
 // الجهة بالأنواع الجديدة: شركة (p:ID) أو مندوب (d:ID)
 const pName = id => byId(D().partners, id)?.name || '—';
-const partyName = s => K2.includes(s.kind) ? (s.party_type === 'driver' ? '🛵 ' + dName(s.party_id) : '🚚 ' + pName(s.party_id)) : s.kind === 'driver' ? dName(s.party_id) : mName(s.party_id);
+const partyName = s => K2.includes(s.kind) ? (s.party_type === 'none' ? '🏠 بدون شركة/مندوب' : s.party_type === 'driver' ? '🛵 ' + dName(s.party_id) : '🚚 ' + pName(s.party_id)) : s.kind === 'driver' ? dName(s.party_id) : mName(s.party_id);
 const pfee = p => p.partner_id ? (p.status === 'delivered' ? N(p.partner_fee ?? byId(D().partners, p.partner_id)?.fee) : p.status === 'rejected' ? N(byId(D().partners, p.partner_id)?.rejected_fee) : 0) : N(p.driver_commission);
 const sendFee = p => p.partner_id ? N(p.partner_fee ?? byId(D().partners, p.partner_id)?.fee) : N(p.driver_commission);
 async function stmt2View(edit) {
@@ -1235,7 +1236,7 @@ Object.assign(A, {
 function scanStation() {
   const got = [];
   $('#mtitle').textContent = 'قراءة بالباركود — تغيير جماعي';
-  $('#mform').innerHTML = `<div class="fgrid"><label class="fld" for="sc_st"><span>الإجراء</span><select id="sc_st">${SK.map(k => `<option value="${k}" ${k === 'ready' ? 'selected' : ''}>${sl(k)}</option>`).join('')}<option value="">تعيين مندوب بس</option></select></label>
+  $('#mform').innerHTML = `<div class="fgrid"><label class="fld" for="sc_st"><span>الإجراء</span><select id="sc_st">${SK.map(k => `<option value="${k}" ${k === 'ready' ? 'selected' : ''}>${sl(k)}</option>`).join('')}<option value="">تعيين مندوب بس</option><option value="wh">📥 رجع للمستودع (استلام راجع + كشف)</option></select></label>
     <label class="fld" for="sc_d"><span>المندوب</span><select id="sc_d"><option value="">— بدون تغيير —</option>${D().drivers.filter(d => d.active).map(d => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select></label></div>
     <input id="sc_in" class="dl-scan" placeholder="امسح الباركود أو اكتب رقم الطرد (رقمنا أو رقم الشركة) واضغط Enter" autocomplete="off">
     <div id="sc_list" class="dl-scl"></div><p class="lerr" id="ferr"></p>
@@ -1252,6 +1253,12 @@ function scanStation() {
     // «جاهز» بس للطرود المطبوعة: أي حالة ثانية غلط (ملغي، تعدّل وبده طباعة، لسا ما انطبع…)
     const act = $('#sc_st').value;
     if (act === 'ready' && p.status !== 'printed') { beep(0); return toast(`⛔ الطرد ${p.number} حالته «${sl(p.status)}»${p.status === 'edited' && /^❌/.test(p.last_note || '') ? ' — ❌ ملغي، اسحبه وما تبعته' : p.status === 'edited' ? ' — تعدّل، اطبعه من جديد' : p.status === 'cancelled' ? ' — ملغي، شيله' : p.status === 'ready' ? ' — جاهز أصلاً' : ''}`, true); }
+    if (act === 'wh') {   // استلام راجع: «مرفوض استلامه» ممنوع، والمسلّم أو المستلم قبل غلط
+      if (p.return_hold) { beep(0); return toast(`⛔ الطرد ${p.number} «مرفوض استلامه» — لا تستلمه، رجّعه للشركة`, true); }
+      if (p.recv_statement_id) { beep(0); return toast(`⛔ الطرد ${p.number} مستلم بالمستودع قبل (كشف #${p.recv_statement_id})`, true); }
+      if (!['out', 'postponed', 'rejected', 'cancelled'].includes(p.status)) { beep(0); return toast(`⛔ الطرد ${p.number} حالته «${sl(p.status)}» — مش راجع`, true); }
+      got.push(p); beep(1); return draw();
+    }
     if (p.status === 'cancelled' && act !== 'cancelled') { beep(0); return toast(`⛔ الطرد ${p.number} ملغي`, true); }
     got.push(p); beep(1); draw();
   });
@@ -1259,6 +1266,17 @@ function scanStation() {
   $('#mform').onsubmit = async e => {
     e.preventDefault(); if (!got.length) return;
     const st = $('#sc_st').value, d = $('#sc_d').value, ids = got.map(p => p.id);
+    if (st === 'wh') {
+      try {
+        const r = await db.rpc('dlv_wh_receive', {ids, p_note: null}); closeM(true);
+        const sk = r.skipped || [];
+        toast(`📥 انستلم ${got.length - sk.length} راجع بالمستودع — ${(r.statements || []).length} كشف${sk.length ? ` — ما انستلم ${sk.length}` : ''}`, !!sk.length);
+        rer();
+        for (const id of r.statements || []) { const [x] = await db.q('dlv_statements', {eq: {id}}); if (x) { await printStatement(x); break; } }
+        if ((r.statements || []).length > 1) toast('في أكثر من كشف (لكل شركة/مندوب كشف): الباقي بتلاقيه بالكشوفات المالية ← 📥 استلام رواجع');
+      } catch (x) { $('#ferr').textContent = K.arabicErr(x); }
+      return;
+    }
     if (st === 'out' && !d && got.some(p => !p.driver_id)) { $('#ferr').textContent = 'في طرود بدون مندوب. اختار المندوب'; return; }
     try {
       const patch = {}; if (st) patch.status = st; if (d) patch.driver_id = d; patch.note = st ? sl(st) + ' (باركود)' : 'تعيين ' + dName(d);
