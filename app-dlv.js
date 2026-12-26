@@ -69,10 +69,11 @@ const sp = k => pill(sl(k), STS[k]?.[1]);
 const isRet = p => ['rejected', 'cancelled'].includes(p.status);
 // الحالة كاملة: مكتمل / مكتمل راجع / تم تسليم المرتجع للتاجر / أو الحالة العادية
 const spP = p => p.closed_at ? (isRet(p) ? pill('✔ مكتمل راجع', '') : pill('✔ مكتمل', 'good'))
-  : isRet(p) && (p.returned_at || p.return_statement_id) ? pill('↩ تم تسليم المرتجع للتاجر', 'info')
-  : p.status === 'edited' && /^❌/.test(p.last_note || '') ? pill('❌ ملغي — اسحبه من المطبوع', 'bad')
   : p.return_hold ? sp(p.status) + ' ' + pill('⛔ مرفوض استلامه', 'bad')
-  : p.recv_statement_id && isRet(p) ? sp(p.status) + ' ' + pill('📥 بالمستودع', 'info') : sp(p.status);   // الشركة خلّت الزبون يعاين بدون موافقتنا   // الزبون لغى بعد الطباعة
+  : p.recv_statement_id && isRet(p) ? pill('📥 رجع للمستودع', 'good')
+  : isRet(p) && p.returned_at && p.partner_id ? pill('↩ جاري الإرجاع لإلنا', 'warn')   // الشركة رجّعته (عندهم «مستلمة غير مؤكدة»)
+  : isRet(p) && (p.returned_at || p.return_statement_id) ? pill('↩ تم تسليم المرتجع للتاجر', 'info')
+  : p.status === 'edited' && /^❌/.test(p.last_note || '') ? pill('❌ ملغي — اسحبه من المطبوع', 'bad') : sp(p.status);   // الشركة خلّت الزبون يعاين بدون موافقتنا   // الزبون لغى بعد الطباعة
 const SERV = {normal: 'عادي', express: 'مستعجل', exchange: 'تبديل'};
 const SRC = {admin: 'الإدارة', merchant: 'التاجر', api: 'API', import: 'استيراد'};
 const INSP = {view: 'يسمح بالمعاينة', open: 'يسمح بالفتح والتجربة', forbidden: 'ممنوع المعاينة'};
@@ -183,6 +184,9 @@ V.dlvdash = V.dlvmdash = async () => {
       ${kpi('مستوى الخدمة', closed ? Math.round((bs('delivered').n + N(d.closed_del)) / closed * 100) + '%' : '—', 'نسبة التسليم من الطرود المسكّرة')}
     </div>
     <div class="dl-stats">${SK.map(k => `<a class="dl-stat st-${k}" ${goF({status: [k]})}><small>${jd(bs(k).cod)}</small><b>${bs(k).n}</b><span>${sl(k)}</span></a>`).join('')}
+      <a class="dl-stat st-rejected" ${goF({flag: 'returning'})} title="الشركة رجّعتهم لإلنا (عندهم «مستلمة غير مؤكدة») — امسحهم «📥 رجع للمستودع» لما يوصلوا"><small>${jd(bs('returning').cod)}</small><b>${bs('returning').n}</b><span>↩ جاري الإرجاع لإلنا</span></a>
+      <a class="dl-stat st-delivered" ${goF({flag: 'in_wh'})}><small>${jd(bs('in_wh').cod)}</small><b>${bs('in_wh').n}</b><span>📥 رجع للمستودع</span></a>
+      ${N(d.ret_hold) ? `<a class="dl-stat st-cancelled" ${goF({flag: 'return_hold'})}><small>معلّق</small><b>${d.ret_hold}</b><span>⛔ مرفوض استلامه</span></a>` : ''}
       <a class="dl-stat st-ret" ${goF({returned: 'no'})}><small>بالمستودع</small><b>${d.returns_wh}</b><span>رواجع لازم ترجع</span></a></div>
     ${N(d.closed) ? `<p class="note"><a href="#" data-act="dlGoClosed">✔ ${d.closed} طلب مكتمل بهالفترة (${N(d.closed_del)} مسلّم، ${N(d.closed_ret)} راجع) ← صفحة الطلبات المكتملة</a></p>` : ''}` +
     (!mer && d.drivers?.length ? `<div class="card"><h2>المناديب</h2>${table([{h: 'المندوب', f: x => `<b>${esc(x.name)}</b>`}, {h: 'قيد التوصيل', f: x => x.out_n}, {h: 'سلّم', f: x => x.del_n},
@@ -239,7 +243,7 @@ async function parcelsView() {
       <label class="fld"><span>التحصيل من</span><input type="number" data-fs="cod_min" value="${esc(f.cod_min)}"></label>
       <label class="fld"><span>التحصيل إلى</span><input type="number" data-fs="cod_max" value="${esc(f.cod_max)}"></label>
       ${sel1('نوع الخدمة', 'service', SERV, f.service)}${sel1('مصدر الطرد', 'source', SRC, f.source)}
-      ${sel1('المعاينة', 'inspection', INSP, f.inspection)}${sel1('التعامل مع الطرد', 'flag', {...FLAGS, return_hold: '⛔ مرفوض استلامه (معلّق)', in_wh: '📥 رجع للمستودع', to_wh: '↩ راجع لسا ما وصل المستودع'}, f.flag)}
+      ${sel1('المعاينة', 'inspection', INSP, f.inspection)}${sel1('التعامل مع الطرد', 'flag', {...FLAGS, return_hold: '⛔ مرفوض استلامه (معلّق)', rej_co: '✖ رفض — لسا مع الشركة', returning: '↩ جاري الإرجاع لإلنا (مستلمة غير مؤكدة عندهم)', in_wh: '📥 رجع للمستودع', to_wh: '↩ راجع لسا ما وصل المستودع'}, f.flag)}
       ${staff ? sel1('التعيين', 'assigned', {yes: 'معيّن لمندوب', no: 'بدون مندوب'}, f.assigned) : ''}
       ${sel1('تسوية المندوب', 'driver_settled', {yes: 'مسوّى', no: 'غير مسوّى'}, f.driver_settled)}
       ${sel1('الدفع للتاجر', 'merchant_paid', {yes: 'مدفوع', no: 'غير مدفوع'}, f.merchant_paid)}
