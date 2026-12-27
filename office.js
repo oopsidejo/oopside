@@ -383,7 +383,7 @@ function paintDrawer() {
     ${S.admin ? `<div class="row sec">${p.active ? `<button class="btn bad sm" id="tOff">⏸ إيقاف</button>` : `<button class="btn ok sm" id="tOn">▶ تشغيل</button>`}
       <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
-    ${S.admin && p.id === 'manager' ? managerBox() : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}
+    ${S.admin && p.id === 'manager' ? managerBox() : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
     ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="max-height:340px;overflow:auto"><p class="m">…</p></div>
       <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1"><button class="btn pri sm" id="chatGo">ابعت</button></div></div>` : ''}
     <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
@@ -399,7 +399,7 @@ function paintDrawer() {
     $('#rm') && ($('#rm').onclick = async () => { if (!confirm(`تشيل ${p.name} من المكتب؟`)) return; try { await rpc('office_staff_remove', {sid: p.id}); closeDrawer(); toast('انشال، والمكتب صغر'); await refresh(); } catch (x) { toast(x.message, true); } });
   }
   bindReward(p);
-  if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); if (p.active && ['design', 'video'].includes(p.id)) bindMake(p); }
+  if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); if (p.active && ['design', 'video'].includes(p.id)) bindMake(p); if (!['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned) bindRun(p); }
   if (p.id === 'ads') paintAds();
 }
 const perfBar = (t, v, good) => v == null ? '' : `<div class="box"><div class="row" style="justify-content:space-between"><b>${t}</b><b>${v}%</b></div><div class="bar"><i style="width:${Math.min(100, v / good * 100)}%;background:${v >= good * 0.8 ? '#16a34a' : v >= good * 0.5 ? '#f59e0b' : '#ef4444'}"></i></div></div>`;
@@ -499,7 +499,9 @@ function hrView(t) {
   return `<div class="box"><b>👥 نتيجة المقابلات:</b> ${esc(j.role || '')}
     ${(j.answers || []).map(a => `<details style="margin-top:6px"><summary><b>${esc(a.model)}</b> ${a.model === j.pick ? '🏆' : ''} — ${sc[a.model] ? `<b>${n2(sc[a.model].score)}/10</b>` : ''} · $${n2(a.cost)} · ${Math.round((a.ms || 0) / 1000)} ث ${a.err ? '· ❌ ما جاوب' : ''}</summary>
       ${sc[a.model]?.why ? `<p class="m">${esc(sc[a.model].why)}</p>` : ''}<div style="white-space:pre-wrap;font-size:13.5px">${esc(a.text || a.err || '')}</div></details>`).join('')}
-    <p><b>ترشيح ريم: ${esc(j.pick)}</b> — ${esc(j.reason || '')}</p></div>`;
+    <p><b>ترشيح ريم: ${esc(j.pick)}</b> — ${esc(j.reason || '')}</p>
+    ${t.action?.hired ? `<p>✅ انوظّف: <button class="btn sm" data-gostaff="${esc(t.action.hired)}">افتح مكتبه</button></p>`
+      : S.admin && t.action?.type !== 'hire' && t.status !== 'approval' && t.status !== 'rejected' ? `<button class="btn sm pri" data-hirenew="${t.id}">➕ وظّفه بمكتب جديد على ${esc(j.pick)}</button>` : ''}</div>`;
 }
 function taskCard(t) {
   const st = TS[t.status] || [t.status, ''];
@@ -525,7 +527,16 @@ function pollVideos(list) {
 }
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-appr]');
-  if (a) { const [tid, ok] = a.dataset.appr.split('|'); a.disabled = true; try { await invoke({action: 'office_approve', tid: Number(tid), ok: ok === '1'}); toast(ok === '1' ? '✅ تم' : 'انرفضت'); await refresh(); if (S.sel === '__board') paintBoard(); else paintDrawer(); } catch (x) { toast(x.message, true); a.disabled = false; } return; }
+  if (a) { const [tid, ok] = a.dataset.appr.split('|'); a.disabled = true; try { const r = await invoke({action: 'office_approve', tid: Number(tid), ok: ok === '1'}); toast(r?.hired ? `👋 أهلاً ${r.hired.name}! انضاف مكتب جديد` : ok === '1' ? '✅ تم' : 'انرفضت'); await refresh(); if (r?.hired) { select(r.hired.id); return; } if (S.sel === '__board') paintBoard(); else { S.dKey = null; paintDrawer(); } } catch (x) { toast(x.message, true); a.disabled = false; } return; }
+  const hn = e.target.closest('[data-hirenew]');
+  if (hn) {
+    const name = prompt('شو اسم الموظف الجديد؟ (فاضي = اسم من عندي)', ''); if (name === null) return;
+    hn.disabled = true;
+    try { const r = await invoke({action: 'office_hire_new', tid: Number(hn.dataset.hirenew), name}); toast(`👋 أهلاً ${r.name}! انضاف مكتب جديد`); await refresh(); select(r.id); } catch (x) { toast(x.message, true); hn.disabled = false; }
+    return;
+  }
+  const gs = e.target.closest('[data-gostaff]');
+  if (gs) { select(gs.dataset.gostaff); return; }
   const rt = e.target.closest('[data-retry]');
   if (rt) { rt.disabled = true; try { await invoke({action: 'office_retry', tid: Number(rt.dataset.retry)}); toast('🔁 رجع يشتغل عليها'); setTimeout(() => { if (S.sel === '__board') paintBoard(); else if (S.sel) loadTasks(S.sel); }, 1200); } catch (x) { toast(x.message, true); rt.disabled = false; } return; }
   const ed = e.target.closest('[data-edit]');
@@ -561,6 +572,25 @@ function bindManagerHr(p) {
     $('#hrGo').disabled = false;
   };
 }
+/* ================= 📝 مهمة مباشرة + تقرير يومي (يزن وأي موظف جديد) ================= */
+function runBox(p) {
+  return `<div class="sec box" style="border-color:#bae6fd;background:#f0f9ff"><h3>📝 اعطي ${esc(p.name)} مهمة مباشرة</h3>
+    ${p.notes ? `<p class="m" style="margin:0 0 6px"><b>شغله:</b> ${esc(String(p.notes).slice(0, 300))}</p>` : ''}
+    <textarea id="runIn" placeholder="${/توصيل|شحن|شركات/.test(p.role || '') ? 'مثلاً: اعطيني تقرير عن شركات التوصيل آخر أسبوع، مين أحسن ومين لازم نوقف معه' : 'مثلاً: اكتبلي 3 نصوص إعلان لرول الوبر'}"></textarea>
+    <div class="row" style="margin-top:6px;justify-content:space-between"><button class="btn pri sm" id="runGo">ابعت</button>
+    <label class="row" style="gap:6px"><input type="checkbox" id="runDaily" ${p.daily ? 'checked' : ''}> 📅 تقرير يومي الصبح (9:40)</label></div>
+    <small class="m">النتيجة بتوصل لـ «📋 مهامه» تحت. التقرير اليومي بينعمل لحاله كل يوم وبيستنى مراجعتك.</small></div>`;
+}
+function bindRun(p) {
+  $('#runGo') && ($('#runGo').onclick = async () => {
+    const t = $('#runIn').value.trim(); if (!t) return toast('اكتب المهمة', true);
+    $('#runGo').disabled = true;
+    try { await invoke({action: 'office_run', sid: p.id, text: t}); toast(`📝 ${p.name} بلّش`); $('#runIn').value = ''; setTimeout(() => loadTasks(p.id), 1200); } catch (x) { toast(x.message, true); }
+    $('#runGo').disabled = false;
+  });
+  $('#runDaily') && ($('#runDaily').onchange = async e => { try { await rpc('office_staff_daily', {sid: p.id, on_: e.target.checked}); toast(e.target.checked ? '📅 صار يعمل تقرير كل يوم الصبح' : 'وقف التقرير اليومي'); await refresh(); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; } });
+}
+
 /* ================= 🎨 سلمى ونور: اشتغل عليها مباشرة (رفع صورة/فيديو، منتج، أو تعديل نتيجة) ================= */
 let PRODS = null;
 async function loadProds() { if (PRODS) return PRODS; const {data} = await sb.from('bot_products').select('name,images').eq('available', true).order('sort').limit(60); PRODS = (data || []).filter(x => x.name); return PRODS; }
