@@ -757,7 +757,7 @@ function paintMeet() {
         <div class="row" style="margin-top:6px">${staff.map(p => `<label class="row" style="gap:3px;font-size:13.5px"><input type="checkbox" class="mAtt" value="${esc(p.id)}" checked> ${esc(p.emoji || '')} ${esc(p.name)}</label>`).join('')}</div>
         <small class="m">لينا (المبيعات) بتضل ترد على الزباين عادي وهي بالاجتماع: الاجتماع شغل منفصل وما بيأثر على ردودها.</small></div>
       <button class="btn pri sec" id="mGo">ابدأ الاجتماع</button></div>`}
-    ${cur ? meetView(cur) : ''}
+    ${cur ? `<div id="mView">${meetView(cur)}</div>` : ''}
     <div class="box"><h3>الاجتماعات السابقة</h3><div class="hist">${S.meets.map(m => `<div class="h ${m.id === S.mSel ? 'sel' : ''}" data-meet="${m.id}">
       <span class="pill ${m.status === 'done' ? 'p-on' : m.status === 'error' ? 'p-off' : 'p-pl'}">${m.status === 'done' ? 'خلص' : m.status === 'error' ? 'خطأ' : 'شغّال'}</span>
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(String(m.topic || '🎙 فويس').slice(0, 60))}</span><small class="m">${ago(m.created_at)}${m.cost ? ' · $' + n2(m.cost) : ''}</small></div>`).join('') || '<p class="m">لسا ما في اجتماعات.</p>'}</div></div>`;
@@ -779,7 +779,7 @@ function meetView(m) {
     ${s.tasks?.length ? `<div class="box"><h3>📋 المهام</h3><ul>${s.tasks.map(t => `<li><b>${esc(byId(t.who)?.name || t.who)}:</b> ${esc(t.task)}</li>`).join('')}</ul></div>` : ''}
     ${s.approvals?.length ? `<div class="box" style="border-color:#fcd34d;background:#fffbeb"><h3>✋ بدها موافقتك</h3><ul>${s.approvals.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>`;
 }
-document.addEventListener('click', e => { const m = e.target.closest('[data-meet]'); if (m) { S.mSel = Number(m.dataset.meet); paintMeet(); } });
+document.addEventListener('click', e => { const m = e.target.closest('[data-meet]'); if (m) { S.mSel = Number(m.dataset.meet); paintMeet(); requestAnimationFrame(() => $('#mView')?.scrollIntoView({behavior: 'smooth', block: 'start'})); } });   // الاجتماع بينفتح فوق: بننقلك لعنده
 // 🎙 تسجيل الفويس (لحد دقيقتين)
 async function toggleRec() {
   if (S.rec) return stopRec(true);
