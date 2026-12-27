@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>🏢 مكتب وليد</title>
+<meta name="theme-color" content="#0f172a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
+<style>
+:root{--ink:#0f172a;--m:#64748b;--line:#e2e8f0;--acc:#4f46e5;--good:#15803d;--goodbg:#dcfce7;--warn:#b45309;--warnbg:#fef3c7;--bad:#b91c1c;--badbg:#fee2e2;--info:#1d4ed8;--infobg:#dbeafe}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#0f172a;color:var(--ink);font-family:'IBM Plex Sans Arabic',system-ui,sans-serif;font-size:15px;line-height:1.6}
+button,input,select{font:inherit;color:inherit}
+[hidden]{display:none!important}
+.m{color:var(--m)} small{font-size:12.5px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:7px 14px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.on{background:#0f172a;border-color:#0f172a;color:#fff}
+.btn.bad{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn.ok{background:var(--good);border-color:var(--good);color:#fff}
+.btn.sm{padding:4px 10px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:default}
+input,select{border:1px solid var(--line);border-radius:10px;padding:7px 10px;background:#fff}
+.center{position:fixed;inset:0;display:grid;place-content:center;padding:16px;text-align:center;background:#f1f5f9;z-index:20}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px}
+.login{width:min(380px,92vw)} .login label{display:block;text-align:right;font-weight:600;font-size:13.5px;margin-bottom:10px} .login input{width:100%;margin-top:4px}
+.spin{width:28px;height:28px;border:3px solid #cbd5e1;border-top-color:var(--acc);border-radius:50%;animation:sp .8s linear infinite;margin:auto}
+@keyframes sp{to{transform:rotate(360deg)}}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block}
+/* الشريط فوق */
+.hud{position:fixed;top:0;left:0;right:0;display:flex;gap:10px;align-items:center;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));
+  background:linear-gradient(#0f172aee,#0f172a00);color:#fff;z-index:5;pointer-events:none;flex-wrap:wrap}
+.hud>*{pointer-events:auto}
+.hud h1{margin:0;font-size:18px;font-weight:700} .hud .sp{flex:1}
+.chipx{background:#ffffff1a;border:1px solid #ffffff26;border-radius:999px;padding:4px 12px;font-size:13px;color:#e2e8f0;backdrop-filter:blur(6px)}
+.chipx b{color:#fff}
+.hud a{color:#cbd5e1;text-decoration:none;font-size:13.5px}
+.hud .btn{background:#ffffff1a;border-color:#ffffff33;color:#fff;backdrop-filter:blur(6px)}
+.hint{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);color:#e2e8f0;background:#0f172acc;padding:6px 14px;border-radius:999px;font-size:12.5px;z-index:4;pointer-events:none;white-space:nowrap}
+/* أسماء الموظفين فوق روسهم */
+.tag{pointer-events:auto;cursor:pointer;transform:translateY(-6px);text-align:center;font-family:'IBM Plex Sans Arabic',sans-serif;user-select:none}
+.tag .n{display:inline-flex;align-items:center;gap:5px;background:#fff;border-radius:999px;padding:2px 10px 2px 8px;font-size:12.5px;font-weight:700;box-shadow:0 2px 8px #0003;border:2px solid var(--c,#64748b);white-space:nowrap}
+.tag .s{display:block;margin:3px auto 0;max-width:170px;background:#0f172ae6;color:#fff;border-radius:8px;padding:2px 8px;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag.off .n{opacity:.55;filter:grayscale(1)} .tag.planned .n{border-style:dashed}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;background:#94a3b8}
+.dot.on{background:#22c55e;box-shadow:0 0 0 3px #22c55e40} .dot.run{background:#f59e0b;animation:pl 1s infinite} .dot.off{background:#ef4444} @keyframes pl{50%{opacity:.3}}
+.sign{font-family:'IBM Plex Sans Arabic',sans-serif;background:#0f172a;color:#fff;padding:3px 12px;border-radius:8px;font-size:12px;font-weight:700;white-space:nowrap;pointer-events:none;opacity:.9}
+.sign.gold{background:linear-gradient(135deg,#b45309,#f59e0b)}
+/* البطاقة الجانبية */
+#drawer{position:fixed;top:0;bottom:0;right:0;width:min(460px,100vw);background:#f8fafc;z-index:8;box-shadow:-10px 0 30px #0004;transform:translateX(105%);transition:transform .25s;display:flex;flex-direction:column}
+#drawer.open{transform:none}
+#drawer .dh{display:flex;align-items:center;gap:10px;padding:14px 16px;background:#fff;border-bottom:1px solid var(--line)}
+#drawer .dh .av{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:24px;color:#fff}
+#drawer .dh h2{margin:0;font-size:17px} #drawer .dh .x{margin-inline-start:auto}
+#drawer .db{overflow:auto;padding:14px 16px 40px;flex:1}
+.sec{margin-top:14px} h3{font-size:15px;margin:0 0 8px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:9px 10px} .kpi b{display:block;font-size:18px} .kpi span{font-size:12px;color:var(--m)}
+.box{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px}
+.box h3{margin:0 0 6px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pill{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12.5px;font-weight:600;background:#f1f5f9}
+.p-on{background:var(--goodbg);color:var(--good)} .p-off{background:var(--badbg);color:var(--bad)} .p-pl{background:var(--warnbg);color:var(--warn)}
+.bar{height:8px;background:#e2e8f0;border-radius:99px;overflow:hidden;margin-top:6px} .bar i{display:block;height:100%;background:var(--acc)}
+/* تقارير خبير الإعلانات */
+.v-scale{background:var(--goodbg);color:var(--good)} .v-keep{background:var(--infobg);color:var(--info)} .v-watch{background:#f1f5f9;color:#334155}
+.v-fix{background:var(--warnbg);color:var(--warn)} .v-pause{background:#ffedd5;color:#c2410c} .v-kill{background:var(--badbg);color:var(--bad)}
+.ads{display:grid;gap:10px}
+.ad{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;border-right:5px solid #cbd5e1;display:grid;grid-template-columns:72px 1fr;gap:10px}
+.ad.b-scale{border-right-color:#22c55e} .ad.b-kill{border-right-color:#ef4444} .ad.b-pause{border-right-color:#f97316} .ad.b-fix{border-right-color:#f59e0b} .ad.b-keep{border-right-color:#3b82f6}
+.ad img,.ad .noimg{width:72px;height:72px;object-fit:cover;border-radius:8px;background:#f1f5f9;display:grid;place-items:center;font-size:11px;color:var(--m)}
+.ad h4{margin:0;font-size:14px} .ad .hl{font-weight:600;margin:3px 0;font-size:14px}
+.ad ul{margin:3px 0;padding-right:16px;font-size:13.5px}
+.mt{display:flex;flex-wrap:wrap;gap:3px 10px;font-size:12.5px;color:#334155;margin:4px 0}
+.up{color:var(--good)} .dn{color:var(--bad)}
+.hist{display:grid;gap:6px} .hist .h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;cursor:pointer} .hist .h.sel{border-color:var(--acc)}
+.bub{display:flex;gap:8px;margin:8px 0;align-items:flex-start}.bub .av2{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;color:#fff;flex:none;font-size:16px}
+.bub .tx{background:#fff;border:1px solid var(--line);border-radius:12px;padding:7px 10px;font-size:14px}.bub .tx b{display:block;font-size:12.5px}
+.bub.owner .tx{background:#fef3c7;border-color:#fcd34d}
+.rec{background:var(--bad);border-color:var(--bad);color:#fff;animation:pl 1s infinite}
+textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font:inherit;min-height:70px;resize:vertical}
+.fld{display:block;margin-bottom:10px;font-weight:600;font-size:13.5px} .fld input,.fld select{width:100%;margin-top:3px}
+.toast{position:fixed;bottom:50px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 16px;border-radius:12px;z-index:30;max-width:90vw}
+.toast.bad{background:var(--bad)}
+@media (max-width:640px){.hud h1{font-size:16px}.hint{font-size:11px}.tag .s{display:none}.tag .n{font-size:11px;padding:1px 7px}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="boot" class="center"><div class="spin"></div></div>
+<section id="login" class="center" hidden>
+  <form id="lform" class="card login">
+    <h2>🏢 مكتب وليد</h2>
+    <label>الإيميل<input id="lemail" type="email" autocomplete="username" required dir="ltr"></label>
+    <label>كلمة السر<input id="lpass" type="password" autocomplete="current-password" required dir="ltr"></label>
+    <p id="lerr" hidden style="color:var(--bad)"></p>
+    <button class="btn pri" style="width:100%;justify-content:center">دخول</button>
+  </form>
+</section>
+<section id="noperm" class="center" hidden><div class="card"><h2>ما إلك صلاحية على المكتب</h2><p class="m">بدك صلاحية «الإعلانات» أو صلاحية المدير.</p></div></section>
+<div id="stage"></div>
+<div class="hud" id="hud" hidden>
+  <h1>🏢 مكتب وليد</h1>
+  <span class="chipx" id="hStaff"></span><span class="chipx" id="hCost"></span>
+  <span class="sp"></span>
+  <button class="btn sm" id="bMeet" hidden>🗣 اجتماع</button>
+  <button class="btn sm" id="bAdd" hidden>+ موظف جديد</button>
+  <button class="btn sm" id="bTour">🎥 جولة</button>
+  <a href="bot.html">البوت</a><a href="delivery.html">التوصيل</a>
+</div>
+<div class="hint" id="hint" hidden>اسحب لتلف · قرّب وبعّد · اكبس على أي موظف</div>
+<aside id="drawer"><div class="dh" id="dh"></div><div class="db" id="db"></div></aside>
+<div id="toast" class="toast" hidden></div>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script type="module" src="office.js"></script>
+</body>
+</html>

@@ -1,0 +1,621 @@
+/* 🏢 مكتب وليد 3D: موظفين الذكاء الاصطناعي بمكان واحد.
+   المكتب بيتبنى من جدول office_staff: كل موظف جديد بياخد مكتب لحاله، والمكان بيكبر ويصغر. */
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {CSS2DRenderer, CSS2DObject} from 'three/addons/renderers/CSS2DRenderer.js';
+
+const CFG = window.SABER_CONFIG || {};
+const sb = window.supabase.createClient(CFG.url, CFG.key);
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const n2 = x => x == null || isNaN(x) ? '—' : (Math.round(Number(x) * 100) / 100).toLocaleString('en');
+const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? 'هلأ' : m < 60 ? `قبل ${m} د` : m < 1440 ? `قبل ${Math.round(m / 60)} س` : new Date(t).toLocaleDateString('ar-JO', {day: 'numeric', month: 'short'}); };
+const pct = (a, b) => b ? Math.round(100 * a / b) : null;
+let toastT;
+function toast(m, bad) { const t = $('#toast'); t.textContent = m; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, bad ? 6000 : 3000); }
+async function rpc(fn, args = {}) { const {data, error} = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; }
+async function invoke(body) {
+  const {data, error} = await sb.functions.invoke('bot-agent', {body});
+  if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch { /* */ } throw new Error(m); }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+const today = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+const S = {me: null, ov: null, sel: null, admin: false, reports: [], rep: null, vf: '', poll: null, meet: null, meets: [], mPoll: null, rec: null};
+
+/* ================= الدخول ================= */
+async function boot() {
+  const {data: {session}} = await sb.auth.getSession();
+  $('#boot').hidden = true;
+  if (!session) { $('#login').hidden = false; return; }
+  try { S.me = await rpc('bot_me'); } catch { S.me = null; }
+  S.admin = S.me?.perm === 'edit';
+  if (!(S.admin || (S.me?.roles || []).includes('ads'))) { $('#noperm').hidden = false; return; }
+  $('#hud').hidden = false; $('#hint').hidden = false; $('#bAdd').hidden = !S.admin; $('#bMeet').hidden = !S.admin;
+  initScene();
+  await refresh();
+  setInterval(() => { if (!document.hidden) refresh(); }, 20000);
+  setTimeout(() => $('#hint').hidden = true, 9000);
+}
+$('#lform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const {error} = await sb.auth.signInWithPassword({email: $('#lemail').value.trim().toLowerCase(), password: $('#lpass').value});
+  if (error) { $('#lerr').textContent = 'الإيميل أو كلمة السر غلط'; $('#lerr').hidden = false; return; }
+  location.reload();
+});
+
+async function refresh() {
+  try { S.ov = await rpc('office_overview'); } catch (x) { return toast(x.message, true); }
+  try { S.rw = await rpc('office_rewards'); } catch { S.rw = S.rw || {by: {}, lessons: []}; }
+  if (S.admin) { const {data} = await sb.from('office_meetings').select('id,status,attendees,created_at').eq('status', 'running').order('id', {ascending: false}).limit(1); S.meet = data?.[0] && Date.now() - Date.parse(data[0].created_at) < 15 * 60e3 ? data[0] : null; }
+  const staff = S.ov.staff || [];
+  build(staff);
+  const cost = Object.values(S.ov.stats || {}).reduce((t, x) => t + Number(x?.cost || 0), 0);
+  $('#hStaff').innerHTML = `👥 <b>${staff.filter(x => x.active && !x.planned).length}</b> شغّالين · ${staff.filter(x => x.planned).length} قيد التجهيز`;
+  $('#hCost').innerHTML = `💵 كلفة الشهر <b>$${n2(cost)}</b>`;
+  if (S.sel && S.sel !== '__new' && S.sel !== '__meet') paintDrawer();
+  if (meetSign) meetSign.element.innerHTML = S.meet ? '🔴 اجتماع شغّال هلأ' : '🗣 غرفة الاجتماعات';
+}
+
+/* ================= حالة كل موظف ================= */
+function stateOf(p) {
+  const st = S.ov?.stats?.[p.id] || {};
+  if (!p.active) return {k: 'off', t: '⏸ موقف'};
+  if (S.meet && p.id !== 'sales' && (!S.meet.attendees?.length || S.meet.attendees.includes(p.id) || p.id === 'manager')) return {k: 'run', t: '🗣 بالاجتماع'};
+  if (p.planned) return {k: 'planned', t: '🛠 مكتبه جاهز، الشغل قيد التجهيز'};
+  if (p.id === 'sales') {
+    if (st.on === false) return {k: 'off', t: '⏸ البوت موقف'};
+    const l = st.last; const fresh = l && Date.now() - Date.parse(l.at) < 5 * 60e3;
+    return fresh ? {k: 'run', t: `${l.action === 'order' ? '🛒 ثبّتت طلب' : l.action === 'handoff' ? '🙋 حوّلت للبنات' : '💬 بترد على'} ${l.customer || ''}`} : {k: 'on', t: `☕ فاضية · ${st.today?.orders ?? 0} طلب اليوم`};
+  }
+  if (p.id === 'ops') {
+    if (st.on === false) return {k: 'off', t: '⏸ موقف عن جروب التوصيل'};
+    const l = st.last; const fresh = l && Date.now() - Date.parse(l.at) < 5 * 60e3;
+    return fresh ? {k: 'run', t: '📦 ' + String(l.note || '').slice(0, 40)} : {k: 'on', t: `${st.today?.parcels ?? 0} طرد اليوم${st.cases ? ` · ${st.cases} متابعة مفتوحة` : ''}`};
+  }
+  if (p.id === 'ads') {
+    const l = st.last;
+    if (l?.status === 'running' && Date.now() - Date.parse(l.at) < 15 * 60e3) return {k: 'run', t: '🔎 ' + (l.progress || 'عم يحلل الإعلانات…')};
+    return {k: 'on', t: l ? `📄 آخر تقرير ${ago(l.at)}` : '☕ جاهز لأول تقرير'};
+  }
+  return {k: 'on', t: 'جاهز'};
+}
+
+/* ================= المشهد 3D ================= */
+let scene, camera, renderer, labels, controls, clock, floor, walls = [], world, desksG;
+const avatars = {};          // id → {g, body, head, arm1, arm2, screen, tag, deskPos}
+const pickables = [];
+let camGoal = null, tourI = -1, tourT = null, meetSign = null;
+const MAT = (c, o = {}) => new THREE.MeshStandardMaterial({color: c, roughness: 0.7, metalness: 0.05, ...o});
+function box(w, h, d, m, x = 0, y = 0, z = 0) { const me = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); me.position.set(x, y, z); me.castShadow = true; me.receiveShadow = true; return me; }
+function cyl(rt, rb, h, m, seg = 20) { const me = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m); me.castShadow = true; me.receiveShadow = true; return me; }
+function label(html, cls) { const d = document.createElement('div'); d.className = cls; d.dir = 'rtl'; d.innerHTML = html; return new CSS2DObject(d); }
+
+function initScene() {
+  const el = $('#stage');
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color('#dfe7ef');
+  scene.fog = new THREE.Fog('#dfe7ef', 45, 90);
+  camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.1, 200);
+  camera.position.set(-16, 17, 22);
+  renderer = new THREE.WebGLRenderer({antialias: true});
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  el.appendChild(renderer.domElement);
+  labels = new CSS2DRenderer(); labels.setSize(innerWidth, innerHeight);
+  Object.assign(labels.domElement.style, {position: 'absolute', top: '0', left: '0', pointerEvents: 'none', direction: 'ltr'});   // الصفحة RTL بتزيح الأسماء برّا الشاشة
+  el.appendChild(labels.domElement);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.dampingFactor = 0.08;
+  controls.maxPolarAngle = Math.PI * 0.46; controls.minDistance = 6; controls.maxDistance = 60;
+  controls.target.set(0, 0, 0);
+  controls.addEventListener('start', () => { camGoal = null; stopTour(); });
+  // الإضاءة: نهار ناعم + شمس من الشباك
+  scene.add(new THREE.HemisphereLight('#ffffff', '#94a3b8', 0.9));
+  const sun = new THREE.DirectionalLight('#fff7ed', 1.6);
+  sun.position.set(-14, 26, 12); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, {left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 80});
+  sun.shadow.bias = -0.0004; scene.add(sun);
+  world = new THREE.Group(); scene.add(world);
+  desksG = new THREE.Group(); scene.add(desksG);
+  clock = new THREE.Clock();
+  addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); labels.setSize(innerWidth, innerHeight); });
+  // الكبس على موظف
+  const ray = new THREE.Raycaster(), mv = new THREE.Vector2(); let down = null;
+  renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
+    mv.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mv, camera);
+    const hit = ray.intersectObjects(pickables, true)[0];
+    let o = hit?.object; while (o && !o.userData.sid) o = o.parent;
+    if (o) o.userData.sid === '__meet' ? openMeet() : select(o.userData.sid);
+  });
+  animate();
+}
+
+// أماكن المكاتب: المساحة المفتوحة بتكبر حسب عدد الموظفين
+function layout(staff) {
+  const open = staff.filter(p => (p.zone || 'open') === 'open');
+  const cols = Math.max(3, Math.min(5, Math.ceil(Math.sqrt(open.length * 1.6))));
+  const rows = Math.max(1, Math.ceil(open.length / cols));
+  const dx = 4.2, dz = 4.6;
+  const W = Math.max(cols * dx + 2, 14), D = rows * dz + 2;
+  const pos = {};
+  open.forEach((p, i) => { const c = i % cols, r = Math.floor(i / cols); pos[p.id] = new THREE.Vector3(-W / 2 + 1 + dx / 2 + c * dx, 0, -D / 2 + 1 + dz / 2 + r * dz); });
+  return {pos, W, D, cols, rows};
+}
+let lastKey = '';
+function build(staff) {
+  const key = staff.map(p => `${p.id}:${p.zone}`).join('|');
+  if (key !== lastKey) { lastKey = key; buildRoom(staff); }
+  for (const p of staff) {
+    const a = avatars[p.id]; if (!a) continue;
+    const s = stateOf(p);
+    a.state = s.k;
+    a.tag.element.className = 'tag ' + (s.k === 'off' ? 'off' : p.planned ? 'planned' : '');
+    const rw = S.rw?.by?.[p.id] || {}, star = S.rw?.star === p.id;
+    a.tag.element.innerHTML = `<div class="n" style="--c:${esc(p.color || '#64748b')}"><span class="dot ${s.k === 'run' ? 'run' : s.k === 'off' ? 'off' : s.k === 'on' ? 'on' : ''}"></span>${star ? '🏆 ' : ''}${esc(p.emoji || '')} ${esc(p.name)}${rw.level > 1 ? ' ' + '⭐'.repeat(rw.level - 1) : ''}</div><span class="s">${esc(s.t)}</span>`;
+    a.trophy.visible = star;
+    a.screen.material.emissiveIntensity = s.k === 'off' ? 0 : p.planned ? 0.15 : s.k === 'run' ? 1.3 : 0.6;
+    a.g.visible = true;
+    a.person.visible = s.k !== 'off';
+    a.person.traverse(m => { if (m.material) { m.material.transparent = !!p.planned; m.material.opacity = p.planned ? 0.45 : 1; } });
+  }
+}
+function clearGroup(g) { while (g.children.length) { const c = g.children.pop(); c.traverse(o => { if (o.isCSS2DObject) o.element.remove(); o.geometry?.dispose(); }); } }
+function buildRoom(staff) {
+  clearGroup(world); clearGroup(desksG); pickables.length = 0; for (const k in avatars) delete avatars[k];
+  const L = layout(staff);
+  // المخطط: المساحة المفتوحة بالنص، فوقها (لورا) مكتب وليد وغرفة الاجتماعات، وعلى الجنب الكوفي والـ HR
+  const backZ = -L.D / 2 - 7.5, totalW = Math.max(L.W, 22) + 10, totalD = L.D + 18;
+  const cx = 0, cz = (backZ - 1 + L.D / 2 + 4) / 2;
+  floor = box(totalW, 0.2, totalD, MAT('#e9e4dc', {roughness: 0.9}), cx, -0.1, cz); world.add(floor);
+  // سجادة المساحة المفتوحة
+  world.add(box(L.W, 0.02, L.D, MAT('#cfd8e3', {roughness: 1}), 0, 0.01, 0));
+  // الحيطان (واطية عشان نشوف من فوق) والشبابيك
+  const wallM = MAT('#f8fafc'), glassM = MAT('#bfdbfe', {transparent: true, opacity: 0.25, roughness: 0.1, metalness: 0.2});
+  const zBack = cz - totalD / 2, xL = -totalW / 2, xR = totalW / 2;
+  world.add(box(totalW, 2.6, 0.25, wallM, cx, 1.3, zBack));
+  world.add(box(0.25, 2.6, totalD, wallM, xL, 1.3, cz));
+  for (let z = zBack + 3; z < cz + totalD / 2 - 2; z += 4) world.add(box(0.05, 1.5, 2.6, glassM, xL + 0.15, 1.5, z));
+  for (let x = xL + 3; x < xR - 2; x += 4.5) world.add(box(2.8, 1.5, 0.05, glassM, x, 1.5, zBack + 0.15));
+  // 👑 مكتب وليد (المالك): غرفة زجاج
+  const ow = new THREE.Group(); ow.position.set(-totalW / 2 + 6.5, 0, backZ + 1); world.add(ow);
+  ow.add(box(9, 0.03, 7, MAT('#3f3a36', {roughness: 0.6}), 0, 0.02, 0));
+  ow.add(box(9, 2.4, 0.08, glassM, 0, 1.2, 3.5)); ow.add(box(0.08, 2.4, 7, glassM, 4.5, 1.2, 0));
+  ow.add(box(3.6, 0.12, 1.6, MAT('#1f2937', {metalness: 0.3, roughness: 0.4}), 0, 0.85, -1));
+  ow.add(box(0.12, 0.8, 1.4, MAT('#111827'), -1.6, 0.42, -1)); ow.add(box(0.12, 0.8, 1.4, MAT('#111827'), 1.6, 0.42, -1));
+  const bigScreen = box(1.6, 0.9, 0.06, MAT('#0f172a', {emissive: '#f59e0b', emissiveIntensity: 0.4}), 0, 1.45, -1.6); ow.add(bigScreen);
+  const throne = chair('#b45309'); throne.position.set(0, 0, -2.3); throne.scale.setScalar(1.15); ow.add(throne);
+  ow.add(sofa('#e5e7eb', 2.6, 0, 1.6)); ow.add(plant(3.6, -2.8)); ow.add(plant(-3.8, 2.6));
+  const os = label('👑 مكتب وليد — المالك', 'sign gold'); os.position.set(0, 2.9, -2.4); ow.add(os);
+  // 🗣 غرفة الاجتماعات
+  const mt = new THREE.Group(); mt.position.set(totalW / 2 - 7, 0, backZ + 1); world.add(mt);
+  mt.add(box(10, 0.03, 7, MAT('#d6d3d1'), 0, 0.02, 0));
+  mt.add(box(10, 2.4, 0.08, glassM, 0, 1.2, 3.5)); mt.add(box(0.08, 2.4, 7, glassM, -5, 1.2, 0));
+  const tbl = cyl(0.01, 0.01, 0.01, MAT('#fff')); tbl.visible = false; mt.add(tbl);
+  mt.add(box(5.2, 0.12, 2.2, MAT('#78350f', {roughness: 0.5}), 0, 0.8, 0)); mt.add(box(0.5, 0.75, 0.5, MAT('#292524'), 0, 0.38, 0));
+  for (let i = 0; i < 6; i++) { const c = chair('#475569'); const sx = -2 + (i % 3) * 2, sz = i < 3 ? -1.7 : 1.7; c.position.set(sx, 0, sz); c.rotation.y = i < 3 ? 0 : Math.PI; mt.add(c); }
+  mt.add(box(3.2, 1.6, 0.08, MAT('#0f172a', {emissive: '#38bdf8', emissiveIntensity: 0.25}), 0, 1.6, -3.3));
+  const ms = label(S.meet ? '🔴 اجتماع شغّال هلأ' : '🗣 غرفة الاجتماعات', 'sign'); ms.position.set(0, 2.9, -2.6); mt.add(ms); meetSign = ms;
+  ms.element.style.pointerEvents = 'auto'; ms.element.style.cursor = 'pointer'; ms.element.addEventListener('click', () => openMeet());
+  mt.userData.sid = '__meet'; pickables.push(mt);
+  // ☕ الكوفي كورنر
+  const cf = new THREE.Group(); cf.position.set(xR - 3.5, 0, L.D / 2 + 3); world.add(cf);
+  cf.add(box(5, 1, 1.1, MAT('#44403c'), 0, 0.5, 0)); cf.add(box(5.1, 0.08, 1.2, MAT('#e7e5e4'), 0, 1.04, 0));
+  cf.add(box(0.6, 0.6, 0.5, MAT('#111827', {metalness: 0.5}), -1.5, 1.38, 0));
+  for (let i = 0; i < 3; i++) { const st = cyl(0.25, 0.25, 0.08, MAT('#b45309')); st.position.set(-1.5 + i * 1.5, 0.75, 1.1); cf.add(st); const lg = cyl(0.05, 0.05, 0.75, MAT('#1f2937')); lg.position.set(-1.5 + i * 1.5, 0.37, 1.1); cf.add(lg); }
+  cf.add(plant(2.8, -0.4));
+  const cs = label('☕ الكوفي', 'sign'); cs.position.set(0, 2.2, 0); cf.add(cs);
+  // نباتات وزينة على الأطراف
+  world.add(plant(xL + 1, cz + totalD / 2 - 1.5)); world.add(plant(xR - 1, zBack + 1.2)); world.add(plant(-L.W / 2 - 1, L.D / 2 + 0.5));
+  // لوحة الشركة
+  const logo = label('🏢 مكتب وليد · Oopside', 'sign'); logo.position.set(0, 3.1, zBack + 0.3); world.add(logo);
+  // المكاتب الخاصة: مدير المكتب قدام مكتب وليد، والـ HR جنبه
+  const fixed = {manager: new THREE.Vector3(-totalW / 2 + 6.5, 0, backZ + 6.6), hr: new THREE.Vector3(((-totalW / 2 + 11) + (totalW / 2 - 12)) / 2, 0, backZ + 1.2)};   // المدير قدام مكتب وليد، والـ HR بين مكتب وليد والاجتماعات
+  for (const p of staff) {
+    const z = p.zone || 'open';
+    const pos = z === 'open' ? L.pos[p.id] : (fixed[z] || L.pos[p.id] || new THREE.Vector3(0, 0, 0));
+    if (!pos) continue;
+    addDesk(p, pos, z !== 'open');
+  }
+  // الكاميرا: بتشوف المكتب كله
+  const span = Math.max(totalW, totalD);
+  const k = Math.max(1, Math.sqrt(1.3 / camera.aspect));   // الموبايل (شاشة طويلة): الكاميرا بتبعد عشان يبين المكتب كله
+  controls.target.set(0, 0, cz - 1); camera.position.set(-span * 0.42 * k, span * 0.5 * k, cz + span * 0.58 * k); controls.update();
+}
+function chair(c) {
+  const g = new THREE.Group(), m = MAT(c, {roughness: 0.5});
+  g.add(box(0.6, 0.1, 0.6, m, 0, 0.5, 0)); g.add(box(0.6, 0.7, 0.1, m, 0, 0.9, 0.28));
+  const p = cyl(0.04, 0.04, 0.45, MAT('#334155', {metalness: 0.6})); p.position.y = 0.25; g.add(p);
+  const b = cyl(0.3, 0.3, 0.04, MAT('#334155', {metalness: 0.6})); b.position.y = 0.03; g.add(b);
+  return g;
+}
+function sofa(c, x, z, w = 2.4) { const g = new THREE.Group(), m = MAT(c, {roughness: 0.95}); g.position.set(x, 0, z); g.rotation.y = -Math.PI / 2; g.add(box(w, 0.45, 0.9, m, 0, 0.25, 0)); g.add(box(w, 0.6, 0.2, m, 0, 0.6, 0.4)); return g; }
+function plant(x, z) {
+  const g = new THREE.Group(); g.position.set(x, 0, z);
+  const pot = cyl(0.32, 0.25, 0.5, MAT('#e7e5e4')); pot.position.y = 0.25; g.add(pot);
+  const lm = MAT('#16a34a', {roughness: 0.8});
+  for (let i = 0; i < 5; i++) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.32 - i * 0.03, 10, 8), lm); l.position.set(Math.sin(i * 1.7) * 0.15, 0.7 + i * 0.2, Math.cos(i * 1.7) * 0.15); l.castShadow = true; g.add(l); }
+  return g;
+}
+function addDesk(p, pos, special) {
+  const g = new THREE.Group(); g.position.copy(pos); g.userData.sid = p.id; desksG.add(g); pickables.push(g);
+  const col = new THREE.Color(p.color || '#64748b');
+  // الطاولة والشاشة
+  g.add(box(2.4, 0.08, 1.2, MAT(special ? '#3f3f46' : '#f5f5f4', {roughness: 0.4}), 0, 0.78, 0));
+  g.add(box(0.06, 0.76, 1.1, MAT('#9ca3af', {metalness: 0.5}), -1.1, 0.38, 0)); g.add(box(0.06, 0.76, 1.1, MAT('#9ca3af', {metalness: 0.5}), 1.1, 0.38, 0));
+  g.add(box(1.2, 0.04, 0.4, MAT('#1f2937'), 0, 0.83, 0.25));   // كيبورد
+  const screen = box(1.1, 0.65, 0.05, MAT('#0f172a', {emissive: col, emissiveIntensity: 0.6}), 0, 1.28, -0.35); g.add(screen);
+  g.add(box(0.08, 0.3, 0.08, MAT('#374151'), 0, 0.95, -0.35));
+  g.add(box(0.15, 0.2, 0.15, MAT(col.clone().offsetHSL(0, 0, 0.2)), 0.85, 0.92, -0.2));   // كاسة
+  // لوح بلون الموظف (هويته)
+  g.add(box(2.4, 0.5, 0.04, MAT(col, {roughness: 0.6}), 0, 0.5, -0.58));
+  const ch = chair('#1e293b'); ch.position.set(0, 0, 0.95); ch.rotation.y = Math.PI; g.add(ch);
+  // 🏆 كاس موظف الشهر على الطاولة
+  const trophy = new THREE.Group(), gold = MAT('#f59e0b', {metalness: 0.85, roughness: 0.25, emissive: '#78350f', emissiveIntensity: 0.25});
+  const tb = cyl(0.12, 0.14, 0.08, gold); tb.position.y = 0.86; trophy.add(tb);
+  const ts = cyl(0.03, 0.03, 0.14, gold); ts.position.y = 0.97; trophy.add(ts);
+  const tc = cyl(0.16, 0.07, 0.2, gold); tc.position.y = 1.14; trophy.add(tc);
+  trophy.position.set(-0.85, 0, -0.15); trophy.visible = false; g.add(trophy);
+  // الموظف: جسم وراس وإيدين بلونه
+  const person = new THREE.Group(); person.position.set(0, 0, 0.95); g.add(person);
+  const bodyM = MAT(col, {roughness: 0.6}), skin = MAT('#e8b98f', {roughness: 0.8}), hair = MAT(['#1f2937', '#3f2a1d', '#111827', '#5b3a29'][p.name.length % 4]);
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.5, 6, 12), bodyM); body.position.y = 1.05; body.castShadow = true; person.add(body);
+  const head = new THREE.Group(); head.position.y = 1.62; person.add(head);
+  const hd = new THREE.Mesh(new THREE.SphereGeometry(0.22, 18, 14), skin); hd.castShadow = true; head.add(hd);
+  const hr = new THREE.Mesh(new THREE.SphereGeometry(0.235, 18, 14, 0, Math.PI * 2, 0, Math.PI / 2.1), hair); hr.rotation.x = 0.25; head.add(hr);
+  const arm = side => { const a = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.42, 4, 8), bodyM); a.position.set(side * 0.3, 1.12, -0.25); a.rotation.x = -1.2; a.castShadow = true; person.add(a); return a; };
+  const arm1 = arm(-1), arm2 = arm(1);
+  const tag = label('', 'tag'); tag.position.set(0, 2.35, 0.95); g.add(tag);
+  tag.element.addEventListener('click', () => select(p.id));
+  avatars[p.id] = {g, person, body, head, arm1, arm2, screen, tag, trophy, deskPos: pos.clone(), phase: Math.random() * 6, state: 'on'};
+}
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+  for (const id in avatars) {
+    const a = avatars[id];
+    const busy = a.state === 'run', idle = a.state === 'on' || a.state === 'planned';
+    // عم يشتغل: إيدين بتطبع وراس بيتحرك، فاضي: تنفّس ولف راس خفيف
+    const sp = busy ? 14 : 2.2;
+    a.arm1.rotation.x = -1.2 + Math.sin(t * sp + a.phase) * (busy ? 0.18 : 0.03);
+    a.arm2.rotation.x = -1.2 + Math.sin(t * sp + a.phase + 1.6) * (busy ? 0.18 : 0.03);
+    a.head.rotation.y = busy ? Math.sin(t * 1.3 + a.phase) * 0.15 : Math.sin(t * 0.5 + a.phase) * 0.35;
+    a.head.rotation.x = busy ? 0.12 : 0;
+    a.body.position.y = 1.05 + Math.sin(t * 1.6 + a.phase) * 0.012;
+    if (a.trophy?.visible) a.trophy.rotation.y = t * 0.8;
+    if (busy) a.screen.material.emissiveIntensity = 1.1 + Math.sin(t * 9 + a.phase) * 0.25;
+    else if (idle && a.screen.material.emissiveIntensity > 0.9) a.screen.material.emissiveIntensity = 0.6;
+  }
+  if (camGoal) {
+    camera.position.lerp(camGoal.pos, 0.06); controls.target.lerp(camGoal.tgt, 0.08);
+    if (camera.position.distanceTo(camGoal.pos) < 0.05) camGoal = null;
+  }
+  controls.update(); renderer.render(scene, camera); labels.render(scene, camera);
+}
+function flyTo(id) {
+  const a = avatars[id]; if (!a) return;
+  const w = new THREE.Vector3(); a.g.getWorldPosition(w);
+  camGoal = {tgt: w.clone().add(new THREE.Vector3(0, 1, 0)), pos: w.clone().add(new THREE.Vector3(-4.5, 5, 6.5))};
+}
+function stopTour() { clearInterval(tourT); tourT = null; tourI = -1; $('#bTour').textContent = '🎥 جولة'; }
+$('#bTour').addEventListener('click', () => {
+  if (tourT) return stopTour();
+  const ids = (S.ov?.staff || []).map(p => p.id);
+  $('#bTour').textContent = '⏹ وقّف الجولة';
+  const step = () => { tourI = (tourI + 1) % ids.length; flyTo(ids[tourI]); };
+  step(); tourT = setInterval(step, 3500);
+});
+
+/* ================= بطاقة الموظف ================= */
+function select(id) { S.sel = id; stopTour(); flyTo(id); $('#drawer').classList.add('open'); paintDrawer(); if (id === 'ads') loadReports().then(paintDrawer); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+function closeDrawer() { S.sel = null; $('#drawer').classList.remove('open'); stopRec(); }
+const NEED = {
+  video: ['بيعمل فيديوهات إعلانات قصيرة (صورة المنتج ← فيديو متحرك) بموديل فيديو AI، وبيكتب النص والصوت، وبيراجع الجودة قبل ما يسلّمك.',
+    'بيشتغل على حسابك بعلي بابا (Model Studio) بموديل الفيديو Wan، فما بدك حساب جديد. الكلفة على كل ثانية فيديو.', 'الشغل: صورة المنتج + الفكرة ← 3 فيديوهات ← فحص جودة ← بتوافق إنت.'],
+  manager: ['بتحكيله المهمة، وهو بيقسّمها على الموظفين وبيجمعلك النتيجة، وأي إشي بيطلع برّا بيرجعلك للموافقة.'],
+  hr: ['بتحكيلها «بدنا موظف لكذا»، وهي بتجرّب كل الموديلات على نفس المهمة وبتقارن الجودة والسرعة والكلفة، وبترشحلك الأحسن.'],
+  creative: ['بيقرأ تقارير مازن (خبير الإعلانات) وبيطلع أفكار وزوايا ونصوص جديدة للمنتجات.'],
+  design: ['بتعمل صور إعلانات وبوستات من صور منتجاتك، وبتعطيك كم خيار.'],
+  call: ['بتأكد الطلبات وبتتابع العالق على الواتساب، بعد ما يزبط رقم الواتساب الجديد والقوالب.'],
+};
+function paintDrawer() {
+  const p = (S.ov?.staff || []).find(x => x.id === S.sel); if (!p) return closeDrawer();
+  const st = S.ov.stats?.[p.id] || {}, s = stateOf(p);
+  $('#dh').innerHTML = `<div class="av" style="background:${esc(p.color || '#64748b')}">${esc(p.emoji || '🙂')}</div>
+    <div><h2>${esc(p.name)}</h2><small class="m">${esc(p.role)}</small></div><button class="btn sm x" id="dx">✕</button>`;
+  $('#dx').onclick = closeDrawer;
+  let perf = '';
+  if (p.id === 'sales') {
+    const t = st.today || {}, m = st.month || {};
+    perf = `<div class="kpis"><div class="kpi"><b>${t.orders ?? 0}</b><span>طلبات اليوم</span></div><div class="kpi"><b>${t.convs ?? 0}</b><span>محادثات جديدة اليوم</span></div>
+      <div class="kpi"><b>${t.replies ?? 0}</b><span>ردود اليوم</span></div><div class="kpi"><b>${t.handoffs ?? 0}</b><span>حوّلت للبنات</span></div>
+      <div class="kpi"><b>${m.orders ?? 0}</b><span>طلبات الشهر</span></div><div class="kpi"><b>${pct(m.orders, m.convs) ?? '—'}%</b><span>تحويل الشهر (طلب ÷ محادثة)</span></div>
+      <div class="kpi"><b>$${n2(st.cost)}</b><span>كلفتها الشهر</span></div><div class="kpi"><b>$${m.orders ? n2(st.cost / m.orders) : '—'}</b><span>كلفة الطلب عليها</span></div></div>
+      ${perfBar('الأداء (تحويل المحادثات لطلبات)', pct(m.orders, m.convs), 25)}`;
+  } else if (p.id === 'ops') {
+    const t = st.today || {}, m = st.month || {}, rate = pct(m.delivered, (m.delivered || 0) + (m.rejected || 0));
+    perf = `<div class="kpis"><div class="kpi"><b>${t.parcels ?? 0}</b><span>طرود اليوم</span></div><div class="kpi"><b>${t.bot ?? 0}</b><span>دخّلها البوت</span></div>
+      <div class="kpi"><b>${t.out ?? 0}</b><span>طلعت للتوصيل اليوم</span></div><div class="kpi"><b>${st.cases ?? 0}</b><span>متابعات مفتوحة</span></div>
+      <div class="kpi"><b>${m.delivered ?? 0}</b><span>انسلّم الشهر</span></div><div class="kpi"><b>${m.rejected ?? 0}</b><span>رفض الشهر</span></div></div>
+      ${perfBar('نسبة التسليم هالشهر', rate, 100)}${st.last ? `<p class="m">آخر حركة: ${esc(st.last.note || '')} · ${esc(st.last.actor || '')} · ${ago(st.last.at)}</p>` : ''}`;
+  } else if (p.id === 'ads') {
+    perf = `<div class="kpis"><div class="kpi"><b>${st.month?.reports ?? 0}</b><span>تقارير الشهر</span></div><div class="kpi"><b>$${n2(st.cost)}</b><span>كلفته الشهر</span></div>
+      <div class="kpi"><b>${st.auto ? 'شغّال' : 'مطفي'}</b><span>التقارير التلقائية</span></div></div>
+      ${st.last?.headline ? `<div class="box"><h3>آخر خلاصة</h3>${esc(st.last.headline)}</div>` : ''}<div id="adsbox"></div>`;
+  } else if (NEED[p.id] || p.planned) {
+    perf = `<div class="box"><h3>🛠 قيد التجهيز</h3>${(NEED[p.id] || ['مكتبه جاهز، والشغل رح ينضاف.']).map(x => `<p style="margin:4px 0">${esc(x)}</p>`).join('')}</div>`;
+  }
+  const core = ['sales', 'ops', 'ads'].includes(p.id);
+  $('#db').innerHTML = `<div class="row"><span class="pill ${s.k === 'off' ? 'p-off' : p.planned ? 'p-pl' : 'p-on'}">${s.k === 'off' ? '⏸ موقف' : p.planned ? '🛠 قيد التجهيز' : '● شغّال'}</span>
+      <small class="m">${esc(s.t)}</small></div>
+    <div class="row sec"><small class="m">الموديل: <b>${esc(p.model || 'لسا ما انختار (HR بتختاره)')}</b></small>${p.monthly_cap ? `<small class="m">· حد الصرف $${n2(p.monthly_cap)}/شهر</small>` : ''}</div>
+    ${S.admin ? `<div class="row sec">${p.active ? `<button class="btn bad sm" id="tOff">⏸ إيقاف</button>` : `<button class="btn ok sm" id="tOn">▶ تشغيل</button>`}
+      <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
+      ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
+    <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>${rewardBox(p)}`;
+  if (S.admin) {
+    const tog = async on => {
+      if (!on && p.id === 'sales' && !confirm('إيقاف لينا يعني البوت رح يوقف عن الرد على كل الزباين. متأكد؟')) return;
+      if (!on && p.id === 'ops' && !confirm('إيقاف خالد يعني البوت ما رح يقرأ جروب التوصيل ولا يرد عليه. متأكد؟')) return;
+      try { await rpc('office_staff_toggle', {sid: p.id, on_: on}); toast(on ? `▶ ${p.name} رجع يشتغل` : `⏸ ${p.name} وقف`); await refresh(); } catch (x) { toast(x.message, true); }
+    };
+    $('#tOff') && ($('#tOff').onclick = () => tog(false)); $('#tOn') && ($('#tOn').onclick = () => tog(true));
+    $('#capS').onclick = async () => { try { await rpc('office_staff_cap', {sid: p.id, cap: $('#cap').value === '' ? null : Number($('#cap').value)}); toast('انحفظ حد الصرف'); await refresh(); } catch (x) { toast(x.message, true); } };
+    $('#rm') && ($('#rm').onclick = async () => { if (!confirm(`تشيل ${p.name} من المكتب؟`)) return; try { await rpc('office_staff_remove', {sid: p.id}); closeDrawer(); toast('انشال، والمكتب صغر'); await refresh(); } catch (x) { toast(x.message, true); } });
+  }
+  bindReward(p);
+  if (p.id === 'ads') paintAds();
+}
+const perfBar = (t, v, good) => v == null ? '' : `<div class="box"><div class="row" style="justify-content:space-between"><b>${t}</b><b>${v}%</b></div><div class="bar"><i style="width:${Math.min(100, v / good * 100)}%;background:${v >= good * 0.8 ? '#16a34a' : v >= good * 0.5 ? '#f59e0b' : '#ef4444'}"></i></div></div>`;
+
+/* ================= موظف جديد: المكتب بيكبر لحاله ================= */
+$('#bAdd').addEventListener('click', () => {
+  S.sel = '__new'; $('#drawer').classList.add('open');
+  $('#dh').innerHTML = `<div class="av" style="background:#4f46e5">➕</div><div><h2>موظف جديد</h2><small class="m">بياخد مكتب لحاله والمكتب بيكبر</small></div><button class="btn sm x" id="dx">✕</button>`;
+  $('#dx').onclick = closeDrawer;
+  $('#db').innerHTML = `<label class="fld">الاسم<input id="nName" placeholder="مثلاً: رامي"></label>
+    <label class="fld">الدور (شو شغله)<input id="nRole" placeholder="مثلاً: كاتب نصوص إعلانات بلهجة أردنية"></label>
+    <div class="row"><label class="fld" style="flex:1">رمز<input id="nEmoji" value="🙂"></label><label class="fld" style="flex:1">اللون<input id="nColor" type="color" value="#0ea5e9" style="height:40px"></label></div>
+    <label class="fld">الموديل (اختياري، HR بتختاره بعدين)<input id="nModel" placeholder="qwen4-max"></label>
+    <button class="btn pri" id="nGo">أضيفه للمكتب</button>`;
+  $('#nGo').onclick = async () => {
+    const v = k => $('#n' + k).value.trim();
+    if (!v('Name') || !v('Role')) return toast('حط الاسم والدور', true);
+    try { const id = await rpc('office_staff_add', {p: {name: v('Name'), role: v('Role'), emoji: v('Emoji'), color: $('#nColor').value, model: v('Model'), planned: true}}); toast(`أهلاً ${v('Name')} 👋 انضاف مكتب جديد`); await refresh(); select(id); } catch (x) { toast(x.message, true); }
+  };
+});
+
+
+
+/* ================= 🏆 التقييم والمكافآت ================= */
+const LVL = ['', '🌱 جديد', '⭐ محترف', '⭐⭐ خبير'];
+const TRUST = {1: '🔒 كل إشي بموافقتي', 2: '🤝 موثوق: بيبعت تقاريره وملخصاته لحاله', 3: '🚀 مستقل بالأشياء البسيطة'};
+function rewardBox(p) {
+  const r = S.rw?.by?.[p.id] || {up: 0, dn: 0, up_m: 0, dn_m: 0, level: 1, trust: p.trust || 1};
+  const les = (S.rw?.lessons || []).filter(x => x.sid === p.id);
+  return `<div class="sec"><h3>🏆 التقييم والمكافآت</h3>
+    ${S.rw?.star === p.id ? '<div class="box" style="background:#fffbeb;border-color:#fcd34d"><b>🏆 موظف الشهر!</b> أكتر واحد خد 👍 هالشهر.</div>' : ''}
+    <div class="kpis"><div class="kpi"><b>${LVL[r.level] || LVL[1]}</b><span>المستوى</span></div><div class="kpi"><b>👍 ${r.up_m} · 👎 ${r.dn_m}</b><span>هالشهر</span></div><div class="kpi"><b>👍 ${r.up} · 👎 ${r.dn}</b><span>من الأول</span></div></div>
+    ${S.admin ? `<div class="box"><h3>قيّم شغله</h3><textarea id="fbNote" placeholder="ملاحظة (اختياري، بس هي اللي بتخليه يتحسّن): شو عجبك أو شو لا يعيده"></textarea>
+      <div class="row" style="margin-top:6px"><button class="btn ok sm" id="fbUp">👍 ممتاز</button><button class="btn bad sm" id="fbDn">👎 مش هيك</button></div></div>
+      <div class="box"><h3>مستوى الثقة</h3><select id="trust" style="width:100%">${[1, 2, 3].map(k => `<option value="${k}" ${Number(p.trust || 1) === k ? 'selected' : ''}>${TRUST[k]}</option>`).join('')}</select>
+      <small class="m">كل ما زادت الثقة، بيعمل أشياء أكتر لحاله. الأشياء الحسّاسة (فلوس، إعلانات، رسائل للزباين) بتضل بموافقتك دايماً.</small></div>` : ''}
+    ${les.length ? `<div class="box"><h3>🧠 دروسه (بيقرأها قبل ما يشتغل)</h3>${les.map(x => `<div class="row" style="justify-content:space-between;border-bottom:1px solid var(--line);padding:4px 0"><span>${x.rating > 0 ? '✅' : '⛔'} ${esc(x.note)}</span>${S.admin ? `<button class="btn sm" data-lesoff="${x.id}">✕</button>` : ''}</div>`).join('')}</div>` : ''}</div>`;
+}
+async function rate(sid, v, note, kind = 'general', ref = null) {
+  try { await rpc('office_rate', {sid_: sid, rating_: v, note_: note || null, kind_: kind, ref_: ref}); S.rw = await rpc('office_rewards'); toast(v > 0 ? '👍 انحفظ، وصار درس عنده' : '👎 انحفظ، رح ينتبه'); build(S.ov.staff); return true; }
+  catch (x) { toast(x.message, true); return false; }
+}
+function bindReward(p) {
+  if (!S.admin) return;
+  const go = async v => { if (await rate(p.id, v, $('#fbNote').value.trim())) paintDrawer(); };
+  $('#fbUp') && ($('#fbUp').onclick = () => go(1)); $('#fbDn') && ($('#fbDn').onclick = () => go(-1));
+  $('#trust') && ($('#trust').onchange = async e => { try { await rpc('office_trust', {sid_: p.id, lvl: Number(e.target.value)}); toast('انحفظ مستوى الثقة'); await refresh(); paintDrawer(); } catch (x) { toast(x.message, true); } });
+}
+document.addEventListener('click', async e => {
+  const l = e.target.closest('[data-lesoff]');
+  if (l) { try { await rpc('office_lesson_off', {fid: Number(l.dataset.lesoff)}); S.rw = await rpc('office_rewards'); paintDrawer(); } catch (x) { toast(x.message, true); } return; }
+  const r = e.target.closest('[data-rate]');
+  if (r) {   // 👍/👎 على شغل محدد (إعلان بتقرير، أو كلام بالاجتماع)
+    const [sid, v, kind, ref, ctx] = r.dataset.rate.split('|');
+    const note = prompt(Number(v) > 0 ? 'شو عجبك؟ (اختياري)' : 'شو الغلط؟ شو لازم يعمل بدل هيك؟ (اختياري)', '');
+    if (note === null) return;
+    await rate(sid, Number(v), (ctx ? ctx + ': ' : '') + note.trim(), kind, Number(ref) || null);
+  }
+});
+const rateBtns = (sid, kind, ref, ctx = '') => S.admin ? `<span class="row" style="gap:4px"><button class="btn sm" data-rate="${esc(sid)}|1|${kind}|${ref}|${esc(ctx)}" title="ممتاز">👍</button><button class="btn sm" data-rate="${esc(sid)}|-1|${kind}|${ref}|${esc(ctx)}" title="مش هيك">👎</button></span>` : '';
+
+/* ================= 🗣 غرفة الاجتماعات ================= */
+$('#bMeet').addEventListener('click', () => openMeet());
+async function loadMeets() { const {data} = await sb.from('office_meetings').select('*').order('id', {ascending: false}).limit(15); S.meets = data || []; }
+async function openMeet(id) {
+  if (!S.admin) return toast('الاجتماعات للمدير بس', true);
+  S.sel = '__meet'; stopTour(); $('#drawer').classList.add('open');
+  const mt = desksG.parent && world.children.find(g => g.userData.sid === '__meet');
+  if (mt) { const w = new THREE.Vector3(); mt.getWorldPosition(w); camGoal = {tgt: w.clone().add(new THREE.Vector3(0, 1, 0)), pos: w.clone().add(new THREE.Vector3(-6, 7, 8))}; }
+  await loadMeets();
+  S.mSel = id || (S.meets[0]?.status === 'running' ? S.meets[0].id : S.mSel);
+  paintMeet();
+}
+function paintMeet() {
+  if (S.sel !== '__meet') return;
+  const staff = (S.ov?.staff || []).filter(p => p.active && p.id !== 'manager');
+  const running = S.meets.find(m => m.status === 'running' && Date.now() - Date.parse(m.created_at) < 15 * 60e3);
+  const cur = S.meets.find(m => m.id === S.mSel);
+  const mgr = (S.ov?.staff || []).find(p => p.id === 'manager');
+  $('#dh').innerHTML = `<div class="av" style="background:#0f172a">🗣</div><div><h2>غرفة الاجتماعات</h2><small class="m">احكي للفريق بفويس أو كتابة، وبيتناقشوا و${esc(mgr?.name || 'المدير')} بيلخّص ويوزّع</small></div><button class="btn sm x" id="dx">✕</button>`;
+  $('#dx').onclick = closeDrawer;
+  $('#db').innerHTML = `${running ? '' : `<div class="box"><h3>اجتماع جديد</h3>
+      <textarea id="mText" placeholder="شو بدك تحكي للفريق؟ (أو سجّل فويس)"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="mRec">🎙 سجّل فويس</button><small class="m" id="mRecS"></small></div>
+      <div class="sec"><b style="font-size:13.5px">مين يحضر؟</b> <small class="m">(${esc(mgr?.name || 'المدير')} دايماً موجود)</small>
+        <div class="row" style="margin-top:6px">${staff.map(p => `<label class="row" style="gap:3px;font-size:13.5px"><input type="checkbox" class="mAtt" value="${esc(p.id)}" checked> ${esc(p.emoji || '')} ${esc(p.name)}</label>`).join('')}</div>
+        <small class="m">لينا (المبيعات) بتضل ترد على الزباين عادي وهي بالاجتماع: الاجتماع شغل منفصل وما بيأثر على ردودها.</small></div>
+      <button class="btn pri sec" id="mGo">ابدأ الاجتماع</button></div>`}
+    ${cur ? meetView(cur) : ''}
+    <div class="box"><h3>الاجتماعات السابقة</h3><div class="hist">${S.meets.map(m => `<div class="h ${m.id === S.mSel ? 'sel' : ''}" data-meet="${m.id}">
+      <span class="pill ${m.status === 'done' ? 'p-on' : m.status === 'error' ? 'p-off' : 'p-pl'}">${m.status === 'done' ? 'خلص' : m.status === 'error' ? 'خطأ' : 'شغّال'}</span>
+      <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(String(m.topic || '🎙 فويس').slice(0, 60))}</span><small class="m">${ago(m.created_at)}${m.cost ? ' · $' + n2(m.cost) : ''}</small></div>`).join('') || '<p class="m">لسا ما في اجتماعات.</p>'}</div></div>`;
+  if (!running) {
+    $('#mRec').onclick = toggleRec;
+    $('#mGo').onclick = startMeet;
+  } else startMPoll(running.id);
+}
+const byId = id => (S.ov?.staff || []).find(p => p.id === id);
+function meetView(m) {
+  const bub = x => { const p = x.sid === 'owner' ? {emoji: '👑', color: '#b45309', name: 'وليد'} : byId(x.sid) || {emoji: '🙂', color: '#64748b', name: x.name};
+    return `<div class="bub ${x.sid === 'owner' ? 'owner' : ''}"><div class="av2" style="background:${esc(p.color)}">${esc(p.emoji || '')}</div><div class="tx"><b>${esc(x.name)}</b>${esc(x.text)}${x.sid !== 'owner' && m.status === 'done' ? `<div style="margin-top:4px">${rateBtns(x.sid, 'meeting', m.id, 'بالاجتماع')}</div>` : ''}</div></div>`; };
+  const s = m.summary || {};
+  return `<div class="box"><h3>${m.status === 'running' ? '<span class="dot run"></span> الاجتماع شغّال' : 'الاجتماع'} <small class="m">${ago(m.created_at)}</small></h3>
+    ${(m.messages || []).map(bub).join('') || `<div class="bub owner"><div class="av2" style="background:#b45309">👑</div><div class="tx"><b>وليد</b>${esc(m.topic || '🎙 …')}</div></div>`}
+    ${m.status === 'running' ? `<p class="m"><span class="dot run"></span> ${esc(m.progress || '…')}</p>` : ''}
+    ${m.status === 'error' ? `<p style="color:var(--bad)">ما زبط: ${esc(m.error || '')}</p>` : ''}
+    ${s.decisions?.length ? `<div class="box"><h3>✅ القرارات</h3><ul>${s.decisions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${s.tasks?.length ? `<div class="box"><h3>📋 المهام</h3><ul>${s.tasks.map(t => `<li><b>${esc(byId(t.who)?.name || t.who)}:</b> ${esc(t.task)}</li>`).join('')}</ul></div>` : ''}
+    ${s.approvals?.length ? `<div class="box" style="border-color:#fcd34d;background:#fffbeb"><h3>✋ بدها موافقتك</h3><ul>${s.approvals.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}</div>`;
+}
+document.addEventListener('click', e => { const m = e.target.closest('[data-meet]'); if (m) { S.mSel = Number(m.dataset.meet); paintMeet(); } });
+// 🎙 تسجيل الفويس (لحد دقيقتين)
+async function toggleRec() {
+  if (S.rec) return stopRec(true);
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+    const mr = new MediaRecorder(stream, type ? {mimeType: type} : {}), chunks = [];
+    mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+    mr.onstop = () => { stream.getTracks().forEach(t => t.stop()); if (S.recKeep) { S.audio = new Blob(chunks, {type: mr.mimeType || 'audio/webm'}); const b = $('#mRecS'); if (b) b.textContent = `✅ فويس جاهز (${S.recSec} ث) — اكبس «ابدأ الاجتماع»`; } };
+    S.rec = mr; S.recSec = 0; S.recKeep = false; S.audio = null; mr.start();
+    $('#mRec').classList.add('rec'); $('#mRec').textContent = '⏹ وقّف التسجيل';
+    S.recT = setInterval(() => { S.recSec++; const b = $('#mRecS'); if (b) b.textContent = `عم يسجّل… ${S.recSec} ث`; if (S.recSec >= 120) stopRec(true); }, 1000);
+  } catch { toast('ما قدرت أفتح المايك: اسمح للمتصفح يستعمله', true); }
+}
+function stopRec(keep) {
+  if (!S.rec) return;
+  clearInterval(S.recT); S.recKeep = !!keep; try { S.rec.stop(); } catch { /* */ } S.rec = null;
+  const b = $('#mRec'); if (b) { b.classList.remove('rec'); b.textContent = '🎙 سجّل من جديد'; }
+}
+const toDataUri = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = no; r.readAsDataURL(blob); });
+async function startMeet() {
+  if (S.rec) stopRec(true);
+  await new Promise(r => setTimeout(r, 300));
+  const text = $('#mText').value.trim();
+  if (!text && !S.audio) return toast('اكتب شو بدك تحكي أو سجّل فويس', true);
+  const attendees = [...document.querySelectorAll('.mAtt:checked')].map(x => x.value);
+  $('#mGo').disabled = true; $('#mGo').textContent = 'عم يبلّش…';
+  try {
+    const audio = S.audio ? (await toDataUri(S.audio)).replace(/^data:audio\/webm;codecs=opus/, 'data:audio/webm') : '';
+    const r = await invoke({action: 'office_meeting', text, audio, attendees});
+    S.audio = null; S.mSel = r.id; toast('🗣 الفريق داخل للاجتماع…');
+    await refresh(); await loadMeets(); paintMeet(); startMPoll(r.id);
+  } catch (x) { toast(x.message, true); $('#mGo').disabled = false; $('#mGo').textContent = 'ابدأ الاجتماع'; }
+}
+function startMPoll(id) {
+  if (S.mPoll) return;
+  S.mPoll = setInterval(async () => {
+    const {data} = await sb.from('office_meetings').select('*').eq('id', id).single();
+    if (data) { const i = S.meets.findIndex(m => m.id === id); if (i >= 0) S.meets[i] = data; else S.meets.unshift(data); if (S.sel === '__meet' && S.mSel === id) paintMeet(); }
+    if (!data || data.status !== 'running') { clearInterval(S.mPoll); S.mPoll = null; await refresh(); if (data?.status === 'done') toast('✅ الاجتماع خلص، شوف القرارات والمهام'); }
+  }, 2500);
+}
+
+/* ================= مكتب مازن: تقارير الإعلانات ================= */
+const V = {scale: '🚀 ارفع الميزانية', keep: '✅ خليه', watch: '👀 استنى وراقب', fix: '🔧 صلّحه', pause: '⏸ وقّفه مؤقتاً', kill: '⛔ طفّيه نهائياً'};
+const PER = {'1d': 'أمس', '3d': 'آخر 3 أيام', '7d': 'آخر أسبوع', '10d': 'آخر 10 أيام', '30d': 'آخر شهر', custom: 'فترة مخصصة'};
+async function loadReports() {
+  const {data} = await sb.from('office_reports').select('id,period,d_from,d_to,status,progress,created_at,created_by,auto,cost,error').eq('agent', 'ads').order('id', {ascending: false}).limit(30);
+  S.reports = data || [];
+}
+async function paintAds() {
+  const el = $('#adsbox'); if (!el) return;
+  let sch = {};
+  try { const {data} = await sb.from('bot_settings').select('office_ads_daily,office_ads_3d,office_ads_weekly').eq('id', 1).single(); sch = data || {}; } catch { /* */ }
+  const running = S.reports.find(r => r.status === 'running' && Date.now() - Date.parse(r.created_at) < 15 * 60e3);
+  const off = !(S.ov.staff.find(x => x.id === 'ads')?.active);
+  el.innerHTML = `<div class="box"><h3>📊 اطلب تقرير</h3><p class="m" style="margin:0 0 8px">بيشوف كل إعلان (الصورة أو الفيديو والنص والأرقام) وبيقارن مع مبيعاتك الحقيقية. <b>قراءة بس.</b></p>
+    <div class="row">${Object.entries(PER).filter(([k]) => k !== 'custom').map(([k, t]) => `<button class="btn sm" data-run="${k}" ${running || off ? 'disabled' : ''}>${t}</button>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><input type="date" id="cf" max="${today()}"> → <input type="date" id="ct" max="${today()}"><button class="btn pri sm" data-run="custom" ${running || off ? 'disabled' : ''}>حلّل</button></div>
+    <div class="row" style="margin-top:8px"><small><b>تلقائي 10 الصبح:</b></small>
+      <label><input type="checkbox" data-sch="d" ${sch.office_ads_daily ? 'checked' : ''}> يومي</label><label><input type="checkbox" data-sch="3" ${sch.office_ads_3d ? 'checked' : ''}> كل 3 أيام</label><label><input type="checkbox" data-sch="w" ${sch.office_ads_weekly ? 'checked' : ''}> أسبوعي</label></div>
+    ${running ? `<p id="runbox"><span class="dot run"></span> <b>عم يحلل…</b> ${esc(running.progress || '')}</p>` : ''}${off ? '<p class="m">مازن موقف. شغّله من فوق.</p>' : ''}</div>
+    <div class="box"><h3>التقارير</h3><div class="hist">${S.reports.map(r => `<div class="h ${S.rep?.id === r.id ? 'sel' : ''}" data-open="${r.id}">
+      <b>${esc(PER[r.period] || r.period)}</b><span class="m">${r.d_from === r.d_to ? r.d_from : `${r.d_from} → ${r.d_to}`}</span>
+      <span class="pill ${r.status === 'done' ? 'p-on' : r.status === 'error' ? 'p-off' : 'p-pl'}">${r.status === 'done' ? 'جاهز' : r.status === 'error' ? 'خطأ' : 'عم يحلل'}</span>
+      <small class="m">${r.auto ? '🕘 تلقائي' : esc(r.created_by || '')} · ${ago(r.created_at)}${r.cost ? ` · $${n2(r.cost)}` : ''}</small></div>`).join('') || '<p class="m">لسا ما في تقارير.</p>'}</div></div><div id="rep"></div>`;
+  if (running) startPoll(running.id);
+  if (S.rep) paintReport();
+}
+document.addEventListener('click', async e => {
+  const r = e.target.closest('[data-run]'); if (r) return run(r.dataset.run);
+  const o = e.target.closest('[data-open]'); if (o) return openRep(Number(o.dataset.open));
+  const f = e.target.closest('[data-vf]'); if (f) { S.vf = S.vf === f.dataset.vf ? '' : f.dataset.vf; return paintReport(); }
+});
+document.addEventListener('change', async e => {
+  if (e.target.dataset.sch === undefined) return;
+  const g = k => document.querySelector(`[data-sch="${k}"]`).checked;
+  try { await rpc('office_ads_schedule', {daily: g('d'), d3: g('3'), weekly: g('w')}); toast('انحفظ جدول التقارير'); } catch (x) { toast(x.message, true); }
+});
+async function run(p) {
+  const body = {action: 'ads_expert', period: p};
+  if (p === 'custom') { body.from = $('#cf').value; body.to = $('#ct').value; if (!body.from || !body.to) return toast('اختار التاريخين', true); }
+  try { const r = await invoke(body); toast('مازن بلّش يحلل… دقيقة لـ 3 دقايق'); await loadReports(); await refresh(); paintDrawer(); startPoll(r.id); } catch (x) { toast(x.message, true); }
+}
+function startPoll(id) {
+  if (S.poll) return;
+  S.poll = setInterval(async () => {
+    const {data} = await sb.from('office_reports').select('id,status,progress,error').eq('id', id).single();
+    if (!data || data.status !== 'running') {
+      clearInterval(S.poll); S.poll = null; await loadReports(); await refresh();
+      if (data?.status === 'done') { toast('✅ تقرير مازن جاهز'); if (S.sel === 'ads') await openRep(id); } else toast('ما زبط التقرير: ' + (data?.error || ''), true);
+      return;
+    }
+    const b = $('#runbox'); if (b) b.innerHTML = `<span class="dot run"></span> <b>عم يحلل…</b> ${esc(data.progress || '')}`;
+  }, 4000);
+}
+async function openRep(id) {
+  const {data, error} = await sb.from('office_reports').select('*').eq('id', id).single();
+  if (error) return toast(error.message, true);
+  S.rep = data; S.vf = ''; await paintAds();
+  $('#rep')?.scrollIntoView({behavior: 'smooth'});
+}
+const trend = (a, b, lowGood) => { if (a == null || b == null || !b) return ''; const d = (a - b) / b * 100; if (Math.abs(d) < 5) return ''; const good = lowGood ? d < 0 : d > 0; return ` <span class="${good ? 'up' : 'dn'}">${d > 0 ? '▲' : '▼'}${Math.round(Math.abs(d))}%</span>`; };
+function paintReport() {
+  const r = S.rep, el = $('#rep'); if (!r || !el) return;
+  if (r.status === 'error') { el.innerHTML = `<div class="box"><h3>التقرير ما زبط</h3><p>${esc(r.error || '')}</p></div>`; return; }
+  if (r.status !== 'done') { el.innerHTML = ''; return; }
+  const s = r.summary || {}, t = r.totals || {}, ads = r.ads || [];
+  const cnt = k => ads.filter(a => a.verdict === k).length, list = ads.filter(a => !S.vf || a.verdict === S.vf);
+  el.innerHTML = `<div class="box"><h3>${esc(PER[r.period] || '')}: ${r.d_from === r.d_to ? r.d_from : `${r.d_from} → ${r.d_to}`}</h3>
+    ${s.headline ? `<p style="font-weight:700;margin:2px 0 8px">${esc(s.headline)}</p>` : ''}<div class="row" style="margin-bottom:8px"><small class="m">قيّم التقرير كله:</small>${rateBtns('ads', 'report', r.id, 'التقرير')}</div>
+    <div class="kpis"><div class="kpi"><b>$${n2(t.spend)}</b><span>الصرف</span></div><div class="kpi"><b>${t.orders ?? '—'}</b><span>طلبات</span></div>
+      <div class="kpi"><b>${t.cpa != null ? n2(t.cpa) + ' د' : '—'}</b><span>كلفة الطلب</span></div><div class="kpi"><b style="color:${(t.profit ?? 0) >= 0 ? 'var(--good)' : 'var(--bad)'}">${n2(t.profit)} د</b><span>الربح الحقيقي</span></div></div></div>
+    ${s.overview ? `<div class="box"><h3>📋 شو صار</h3>${esc(s.overview)}</div>` : ''}
+    ${s.today?.length ? `<div class="box"><h3>✅ اعمل هلأ</h3><ul>${s.today.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${s.budget ? `<div class="box"><h3>💸 وين راحت المصاري</h3>${esc(s.budget)}</div>` : ''}
+    ${s.campaigns?.length ? `<div class="box"><h3>📁 الحملات</h3><ul>${s.campaigns.map(c => `<li><b>${esc(c.name)}:</b> ${esc(c.note)}</li>`).join('')}</ul></div>` : ''}
+    ${s.lessons?.length ? `<div class="box"><h3>🧠 الدروس</h3><ul>${s.lessons.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    <h3 class="sec">الإعلانات (${ads.length})</h3>
+    <div class="row" style="margin-bottom:8px">${Object.keys(V).map(k => cnt(k) ? `<button class="btn sm ${S.vf === k ? 'on' : ''}" data-vf="${k}">${V[k]} (${cnt(k)})</button>` : '').join('')}</div>
+    <div class="ads">${list.map(adCard).join('')}</div>`;
+}
+function adCard(a) {
+  const m = a.m || {}, p = a.pm;
+  return `<div class="ad b-${esc(a.verdict || 'watch')}">
+    ${a.thumb ? `<img src="${esc(a.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML='<div class=noimg>${a.video ? '🎬' : '🖼'}</div>'">` : `<div class="noimg">${a.light ? 'أرقام' : '—'}</div>`}
+    <div><div class="row"><span class="pill v-${esc(a.verdict || 'watch')}">${V[a.verdict] || ''}</span>${a.score ? `<b>${n2(a.score)}/10</b>` : ''}</div>
+      <h4>${esc(a.name)}</h4><small class="m">${esc(a.campaign || '')}${a.product ? ' · ' + esc(a.product) : ''}</small>
+      ${a.headline ? `<div class="hl">${esc(a.headline)}</div>` : ''}
+      <div class="mt"><span>صرف <b>$${n2(m.spend)}</b>${trend(m.spend, p?.spend)}</span><span>CTR <b>${n2(m.ctr)}%</b>${trend(m.ctr, p?.ctr)}</span><span>CPM <b>$${n2(m.cpm)}</b>${trend(m.cpm, p?.cpm, true)}</span>
+        <span>تكرار <b>${n2(m.freq)}</b></span><span>رسائل <b>${m.msgs ?? '—'}</b></span>${m.hook != null ? `<span>hook <b>${n2(m.hook)}%</b></span>` : ''}
+        <span>طلبات <b>${a.orders ?? 0}</b></span><span>الربح <b style="color:${(a.profit ?? 0) >= 0 ? 'var(--good)' : 'var(--bad)'}">${n2(a.profit)} د</b></span></div>
+      ${a.why?.length ? `<ul>${a.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${a.creative ? `<div style="font-size:13.5px"><b>🎨</b> ${esc(a.creative)}</div>` : ''}
+      ${a.fixes?.length ? `<ul>${a.fixes.map(x => `<li>🔧 ${esc(x)}</li>`).join('')}</ul>` : ''}
+      <div style="margin-top:4px">${rateBtns('ads', 'report', S.rep?.id || '', 'تقييمه لإعلان «' + String(a.name || '').slice(0, 40).replace(/[|]/g, ' ') + '»')}</div></div></div>`;
+}
+boot();
