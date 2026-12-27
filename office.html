@@ -86,6 +86,11 @@ textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:8px 
 .toast{position:fixed;bottom:50px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 16px;border-radius:12px;z-index:30;max-width:90vw}
 .toast.bad{background:var(--bad)}
 @media (max-width:640px){.hud h1{font-size:16px}.hint{font-size:11px}.tag .s{display:none}.tag .n{font-size:11px;padding:1px 7px}}
+.need{margin-top:6px;padding:6px 10px;border-radius:9px;font-size:13.5px}
+.need.ap{background:var(--warnbg);color:#78350f}.need.rv{background:var(--infobg);color:#1e3a8a}.need.er{background:var(--badbg);color:#7f1d1d}.need.dg{background:#f1f5f9;color:var(--m)}
+.tcard.s-approval{border-color:#fcd34d}.tcard.s-review{border-color:#bfdbfe}.tcard.s-error{border-color:#fecaca}
+details>summary{cursor:pointer;padding:4px 0}
+.tbl{border-collapse:collapse}.tbl th,.tbl td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.tbl th{font-size:12px;color:var(--m);font-weight:600}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
@@ -106,7 +111,9 @@ textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:8px 
   <h1>🏢 مكتب وليد</h1>
   <span class="chipx" id="hStaff"></span><span class="chipx" id="hCost"></span>
   <span class="sp"></span>
+  <button class="btn sm" id="bToday" hidden>☀️ اليوم</button>
   <button class="btn sm" id="bBoard" hidden>📋 المهام</button>
+  <button class="btn sm" id="bLaunch" hidden>🚀 منتج جديد</button>
   <button class="btn sm" id="bMeet" hidden>🗣 اجتماع</button>
   <button class="btn sm" id="bAdd" hidden>+ موظف جديد</button>
   <button class="btn sm" id="bTour">🎥 جولة</button>
