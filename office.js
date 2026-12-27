@@ -591,7 +591,7 @@ async function loadWaBox() {
   $('#waPerm').onclick = async () => {
     const o = $('#permOut'); o.innerHTML = '<p class="m">⏳ عم يفحص…</p>';
     try { const r = await invoke({action: 'office_ads_perms'});
-      o.innerHTML = `<div class="box" style="margin-top:8px">${(r.accounts || []).map(a => `<div>${a.err ? '⚠️' : a.edit ? '✅' : '🔒'} <b>${esc(a.name)}</b> — ${a.err ? esc(a.err) : a.edit ? 'مازن بيقدر ينفّذ التعديلات (بعد موافقتك)' : 'قراءة بس: عيّن oopside بصلاحية «إدارة الحملات» على هالحساب'}</div>`).join('') || 'ما في حسابات مربوطة'}</div>`;
+      o.innerHTML = `<div class="box" style="margin-top:8px"><div style="margin-bottom:6px">${r.ads_management ? '✅ <b>التوكن</b> فيه صلاحية تعديل (ads_management)' : `🔒 <b>التوكن</b> ما فيه صلاحية تعديل (ads_management). صلاحياته: ${esc((r.scopes || []).join('، ') || 'ما قدرت أقرأها')}`}</div>${(r.accounts || []).map(a => `<div>${a.err ? '⚠️' : a.edit ? '✅' : '🔒'} <b>${esc(a.name)}</b> — ${a.err ? esc(a.err) : a.edit ? 'مازن بيقدر ينفّذ التعديلات (بعد موافقتك)' : 'قراءة بس: عيّن oopside بصلاحية «إدارة الحملات» على هالحساب'}</div>`).join('') || 'ما في حسابات مربوطة'}</div>`;
     } catch (x) { o.innerHTML = `<p class="m">${esc(x.message)}</p>`; }
   };
   $('#waReset') && ($('#waReset').onclick = async () => { if (!confirm('أفك الربط مع الجروب الحالي؟ البرنامج بيدوّر على الجروب بالاسم من جديد.')) return; try { await rpc('office_wa_cfg', {p: {reset: true}}); loadWaBox(); } catch (x) { toast(x.message, true); } });
