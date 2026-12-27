@@ -31,7 +31,7 @@ async function boot() {
   try { S.me = await rpc('bot_me'); } catch { S.me = null; }
   S.admin = S.me?.perm === 'edit';
   if (!(S.admin || (S.me?.roles || []).includes('ads'))) { $('#noperm').hidden = false; return; }
-  $('#hud').hidden = false; $('#hint').hidden = false; $('#bAdd').hidden = !S.admin; $('#bMeet').hidden = !S.admin; $('#bBoard').hidden = !S.admin;
+  $('#hud').hidden = false; $('#hint').hidden = false; $('#bAdd').hidden = !S.admin; $('#bMeet').hidden = !S.admin; $('#bBoard').hidden = !S.admin; $('#bLaunch').hidden = !S.admin; $('#bToday').hidden = !S.admin; if (S.admin) autoToday();
   initScene();
   await refresh();
   setInterval(() => { if (!document.hidden) refresh(); }, 20000);
@@ -47,20 +47,20 @@ $('#lform').addEventListener('submit', async e => {
 async function refresh() {
   try { S.ov = await rpc('office_overview'); } catch (x) { return toast(x.message, true); }
   try { S.rw = await rpc('office_rewards'); } catch { S.rw = S.rw || {by: {}, lessons: []}; }
-  if (S.admin) { rpc('office_stale').catch(() => {}); try { S.costs = await rpc('office_costs'); } catch { S.costs = S.costs || {}; } }
+  if (S.admin) { rpc('office_stale').catch(() => {}); try { S.costs = await rpc('office_costs'); } catch { S.costs = S.costs || {}; } try { S.learn = await rpc('office_learn'); } catch { S.learn = S.learn || {}; } }
   if (S.admin) { const {data} = await sb.from('office_meetings').select('id,status,attendees,created_at').eq('status', 'running').order('id', {ascending: false}).limit(1); S.meet = data?.[0] && Date.now() - Date.parse(data[0].created_at) < 15 * 60e3 ? data[0] : null; }
   const staff = S.ov.staff || [];
   build(staff);
   const cost = Object.values(S.ov.stats || {}).reduce((t, x) => t + Number(x?.cost || 0), 0) + Object.entries(S.costs || {}).filter(([k]) => !['sales', 'ads'].includes(k)).reduce((t, [, x]) => t + Number(x?.cost || 0), 0);
   $('#hStaff').innerHTML = `👥 <b>${staff.filter(x => x.active && !x.planned).length}</b> شغّالين · ${staff.filter(x => x.planned).length} قيد التجهيز`;
   $('#hCost').innerHTML = `💵 كلفة الشهر <b>$${n2(cost)}</b>`;
-  if (S.sel && !['__new', '__meet', '__board'].includes(S.sel) && drawerKey() !== S.dKey) await keepDrawer(paintDrawer);   // بيتحدّث بس إذا في إشي تغيّر
+  if (S.sel && !['__new', '__meet', '__board', '__launch', '__today'].includes(S.sel) && drawerKey() !== S.dKey) await keepDrawer(paintDrawer);   // بيتحدّث بس إذا في إشي تغيّر
   if (S.sel === '__board') await keepDrawer(paintBoard);
   if (meetSign) meetSign.element.innerHTML = S.meet ? '🔴 اجتماع شغّال هلأ' : '🗣 غرفة الاجتماعات';
 }
 
 /* التحديث التلقائي ما بيمسح اللي عم تكتبه ولا بيرجّع الصفحة لفوق */
-const drawerKey = () => { const id = S.sel; return JSON.stringify([id, (S.ov?.staff || []).find(x => x.id === id), S.ov?.stats?.[id], S.rw?.by?.[id], S.rw?.star, S.costs?.[id], S.meet?.id]); };
+const drawerKey = () => { const id = S.sel; return JSON.stringify([id, (S.ov?.staff || []).find(x => x.id === id), S.ov?.stats?.[id], S.rw?.by?.[id], S.rw?.star, S.costs?.[id], S.meet?.id, S.learn?.[id]]); };
 async function keepDrawer(paint) {
   const box = $('#drawer'); if (!box) return paint();
   if (S.busy) return;   // عم يستنى رد (محادثة أو طلب): ما بنحدّث
@@ -383,7 +383,7 @@ function paintDrawer() {
     ${S.admin ? `<div class="row sec">${p.active ? `<button class="btn bad sm" id="tOff">⏸ إيقاف</button>` : `<button class="btn ok sm" id="tOn">▶ تشغيل</button>`}
       <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
-    ${S.admin && p.id === 'manager' ? managerBox() + '<div id="waBox"></div>' : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
+    ${S.admin && p.id === 'manager' ? managerBox() + '<div id="waBox"></div>' : ''}${S.admin && p.id === 'hr' ? hrBox() + '<div id="humBox"></div>' : ''}${S.admin && !p.planned ? dutyBox(p) + learnBox(p) : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !p.planned && !['manager', 'hr', 'sales', 'ops'].includes(p.id) ? `<div class="sec box"><label class="row" style="gap:8px"><input type="checkbox" id="autoT" ${p.auto ? 'checked' : ''}> <b>🤖 ${esc(p.name)} بيشتغل لحاله</b></label><small class="m">نتايجه بتخلص لحالها بدون ما تراجعها. اللي بيطلع برّا (إعلان، رسالة، فلوس، مخزون) بيضل يستنى موافقتك دايماً. شغّلها لما تشوف إنه تعلّم منيح.</small></div>` : ''}${S.admin && p.skill === 'warehouse' ? '<div id="whBox"></div>' : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
     ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="max-height:340px;overflow:auto"><p class="m">…</p></div>
       <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1"><button class="btn pri sm" id="chatGo">ابعت</button></div></div>` : ''}
     <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
@@ -400,7 +400,7 @@ function paintDrawer() {
   }
   bindReward(p);
   if (S.admin && p.id === 'manager') loadWaBox();
-  if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); if (p.active && ['design', 'video'].includes(p.id)) bindMake(p); if (!['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned) bindRun(p); }
+  if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); if (p.active && ['design', 'video'].includes(p.id)) bindMake(p); if (!['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned) bindRun(p); if (p.skill === 'warehouse') loadWh(p); if (!p.planned) bindDuty(p); if (p.id === 'hr') loadHumans(); $('#autoT') && ($('#autoT').onchange = async e => { try { await rpc('office_staff_auto', {sid: p.id, on_: e.target.checked}); toast(e.target.checked ? `🤖 ${p.name} صار يشتغل لحاله` : `${p.name} رجع يستنى مراجعتك`); await refresh(); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; } }); }
   if (p.id === 'ads') paintAds();
 }
 const perfBar = (t, v, good) => v == null ? '' : `<div class="box"><div class="row" style="justify-content:space-between"><b>${t}</b><b>${v}%</b></div><div class="bar"><i style="width:${Math.min(100, v / good * 100)}%;background:${v >= good * 0.8 ? '#16a34a' : v >= good * 0.5 ? '#f59e0b' : '#ef4444'}"></i></div></div>`;
@@ -504,27 +504,36 @@ function hrView(t) {
     ${t.action?.hired ? `<p>✅ انوظّف: <button class="btn sm" data-gostaff="${esc(t.action.hired)}">افتح مكتبه</button></p>`
       : S.admin && t.action?.type !== 'hire' && t.status !== 'approval' && t.status !== 'rejected' ? `<button class="btn sm pri" data-hirenew="${t.id}">➕ وظّفه بمكتب جديد على ${esc(j.pick)}</button>` : ''}</div>`;
 }
+// بطاقة المهمة: مين، شو، شو المطلوب منك، الخلاصة، والتفاصيل لما تفتحها
 function taskCard(t) {
   const st = TS[t.status] || [t.status, ''];
-  const hr = String(t.result || '').startsWith('{"hr"') ? hrView(t) : '';
+  const isHr = String(t.result || '').startsWith('{"hr"');
   const media = (t.media || []).map(m => m.type === 'video' ? `<video src="${esc(m.url)}" controls playsinline style="width:100%;border-radius:10px;margin-top:6px;background:#000"></video>` : `<a href="${esc(m.url)}" target="_blank"><img src="${esc(m.url)}" style="width:100%;border-radius:10px;margin-top:6px" alt=""></a>`).join('');
-  const who = byId(t.sid);
-  return `<div class="box"><div class="row" style="justify-content:space-between"><b>${who ? esc(who.emoji || '') + ' ' : ''}${esc(t.title)}</b><span class="pill ${st[1]}">${st[0]}</span></div>
-    ${hr || (t.result ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:6px">${esc(t.result)}</div>` : '')}${media}
+  const who = t.sid === 'owner' ? {emoji: '📎', name: 'ملف منك'} : byId(t.sid) || (t.sid ? {emoji: '🙂', name: t.sid} : {emoji: '🧑‍💼', name: 'سامي'});
+  const full = String(t.result || '');
+  const brief = isHr ? '' : (t.brief || (full.length > 320 ? full.slice(0, 300).replace(/\s+\S*$/, '') + '…' : full));
+  const need = t.status === 'approval' ? `<div class="need ap">✋ <b>بده موافقتك:</b> ${esc(t.needs_approval || 'نفّذ؟')}</div>`
+    : t.status === 'review' ? '<div class="need rv">👀 <b>جاهزة:</b> شوفها، وإذا تمام اكبس «تمام»</div>'
+    : t.status === 'error' ? '<div class="need er">⚠️ <b>ما زبطت.</b> جرّب كمان مرة أو شيلها</div>'
+    : ['doing', 'todo'].includes(t.status) ? '<div class="need dg">⏳ عم يشتغل عليها…</div>' : '';
+  return `<div class="box tcard s-${esc(t.status)}"><div class="row" style="justify-content:space-between;gap:6px"><span class="m" style="font-size:12.5px">${esc(who.emoji || '')} ${esc(who.name)} · #${t.id}${t.parent_id ? ` · من مهمة سامي #${t.parent_id}` : ''}</span><span class="pill ${st[1]}">${st[0]}</span></div>
+    <div style="font-weight:700;margin-top:4px">${esc(t.title)}</div>
+    ${need}
+    ${isHr ? hrView(t) : brief ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:6px">${esc(brief)}</div>` : ''}
+    ${!isHr && full && brief !== full ? `<details style="margin-top:6px"><summary class="m" style="cursor:pointer">التفاصيل الكاملة</summary><div style="white-space:pre-wrap;font-size:14px;margin-top:6px">${esc(full)}</div></details>` : ''}${media}
     ${S.admin && (t.media || []).length ? `<div class="row" style="margin-top:6px">${(t.media || []).slice(0, 1).map(m => m.type === 'video'
       ? `<button class="btn sm" data-edit="video|video|${esc(m.url)}">✏️ فيديو جديد من لقطة منه (نور)</button>`
       : `<button class="btn sm" data-edit="design|image|${esc(m.url)}">✏️ عدّل الصورة (سلمى)</button><button class="btn sm" data-edit="video|image|${esc(m.url)}">🎬 اعمل منها فيديو (نور)</button>`).join('')}</div>` : ''}
     ${t.ref_kind === 'report' ? `<button class="btn sm" data-goads="${t.ref_id}" style="margin-top:6px">📊 افتح التقرير</button>` : ''}
-    ${t.needs_approval ? `<p style="margin:6px 0 0"><b>✋ بده موافقتك:</b> ${esc(t.needs_approval)}</p>` : ''}
-    ${['review', 'approval'].includes(t.status) ? `<div class="row" style="margin-top:8px"><button class="btn ok sm" data-appr="${t.id}|1">${t.status === 'approval' ? '✅ موافق، نفّذ' : '✅ تمام'}</button><button class="btn bad sm" data-appr="${t.id}|0">✕ ارفض</button>${t.sid ? rateBtns(t.sid, 'task', t.id, 'مهمة «' + String(t.title).slice(0, 30).replace(/[|]/g, ' ') + '»') : ''}</div>` : ''}
-    ${S.admin && t.status === 'error' ? `<div class="row" style="margin-top:8px">${t.sid && !['manager', 'hr'].includes(t.sid) ? `<button class="btn sm pri" data-retry="${t.id}">🔁 جرّب كمان مرة</button>` : ''}<button class="btn sm" data-appr="${t.id}|0">✕ شيلها</button></div>` : ''}
+    ${S.admin && ['review', 'approval'].includes(t.status) ? `<div class="row" style="margin-top:8px"><button class="btn ok sm" data-appr="${t.id}|1">${t.status === 'approval' ? '✅ موافق، نفّذ' : '✅ تمام'}</button><button class="btn bad sm" data-appr="${t.id}|0">✕ ارفض</button>${t.sid && t.sid !== 'owner' ? rateBtns(t.sid, 'task', t.id, 'مهمة «' + String(t.title).slice(0, 30).replace(/[|]/g, ' ') + '»') : ''}</div>` : ''}
+    ${S.admin && t.status === 'error' ? `<div class="row" style="margin-top:8px">${t.sid && !['manager', 'hr', 'owner'].includes(t.sid) ? `<button class="btn sm pri" data-retry="${t.id}">🔁 جرّب كمان مرة</button>` : ''}<button class="btn sm" data-appr="${t.id}|0">✕ شيلها</button></div>` : ''}
     <small class="m">${ago(t.created_at)}${t.cost ? ` · $${n2(t.cost)}` : ''}</small></div>`;
 }
 let vPoll = null;
 function pollVideos(list) {
   const ids = list.filter(t => t.status === 'doing' && t.action?.dash === 'video').map(t => t.id);
   if (!ids.length || vPoll) return;
-  vPoll = setTimeout(async () => { vPoll = null; for (const tid of ids) { try { await invoke({action: 'office_task_poll', tid}); } catch { /* */ } } if (S.sel === '__board') keepDrawer(paintBoard); else if (S.sel && !['__new', '__meet'].includes(S.sel)) keepDrawer(paintDrawer); }, 15000);
+  vPoll = setTimeout(async () => { vPoll = null; for (const tid of ids) { try { await invoke({action: 'office_task_poll', tid}); } catch { /* */ } } if (S.sel === '__board') keepDrawer(paintBoard); else if (S.sel && !['__new', '__meet', '__launch', '__today'].includes(S.sel)) keepDrawer(paintDrawer); }, 15000);
 }
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-appr]');
@@ -597,14 +606,143 @@ async function loadWaBox() {
   $('#waReset') && ($('#waReset').onclick = async () => { if (!confirm('أفك الربط مع الجروب الحالي؟ البرنامج بيدوّر على الجروب بالاسم من جديد.')) return; try { await rpc('office_wa_cfg', {p: {reset: true}}); loadWaBox(); } catch (x) { toast(x.message, true); } });
 }
 
+/* ================= 📅 شغله اليومي + 🧠 سجل التعلّم + 👥 الموظفين البشر ================= */
+const HOURS = Array.from({length: 16}, (_, i) => i + 7);
+function dutyBox(p) {
+  const mgr = p.id === 'manager';
+  return `<div class="sec box" style="border-color:#fde68a;background:#fffbeb"><h3>📅 شغل ${esc(p.name)} اليومي</h3>
+    ${mgr ? '<p class="m" style="margin:0 0 6px">سامي بيبعتلك <b>ملخص الصبح</b> كل يوم الساعة 10:15 على الواتساب: أرقام مبارح، شو عمل كل موظف، وشو بستناك.</p>' : ''}
+    <textarea id="dutyIn" placeholder="كل سطر مهمة، مثلاً:\nراجع إعلانات مبارح\nطلّع 3 أفكار إعلان جديدة">${esc(p.duties || '')}</textarea>
+    <div class="row" style="margin-top:6px;gap:8px;flex-wrap:wrap">
+      ${mgr ? '' : `<label class="row" style="gap:4px"><input type="checkbox" id="dutyOn" ${p.daily ? 'checked' : ''}> كل يوم الساعة</label><select id="dutyH">${HOURS.map(h => `<option value="${h}" ${Number(p.duty_hour ?? 9) === h ? 'selected' : ''}>${h > 12 ? h - 12 : h}${h >= 12 ? ' م' : ' ص'}</option>`).join('')}</select>`}
+      <button class="btn pri sm" id="dutySave">حفظ</button><button class="btn sm" id="dutyAuto">✨ اقترحلي</button><button class="btn sm" id="dutyNow">▶ ${mgr ? 'ابعت الملخص هلأ' : 'اشتغل عليها هلأ'}</button></div>
+    <small class="m">${['design', 'video'].includes(p.id) ? 'سلمى ونور بيكلّفوا مع كل صورة/فيديو، فشغّل اليومي بس إذا بدك. ' : ''}النتيجة بتوصلك على «📋 مهامه» وعلى الجروب، وبتطلع بملخص الصبح.</small></div>`;
+}
+function bindDuty(p) {
+  if (!$('#dutySave')) return;
+  $('#dutySave').onclick = async () => { try { await rpc('office_staff_duty', {sid: p.id, p: {duties: $('#dutyIn').value, ...(($('#dutyH')) ? {hour: Number($('#dutyH').value), daily: $('#dutyOn').checked} : {})}}); toast('انحفظ'); await refresh(); } catch (x) { toast(x.message, true); } };
+  $('#dutyAuto').onclick = async () => { $('#dutyAuto').disabled = true; S.busy = true;
+    try { const r = await invoke({action: 'office_duty_suggest', sid: p.id}); $('#dutyIn').value = r.duties || ''; if ($('#dutyH') && r.hour) $('#dutyH').value = r.hour; if ($('#dutyOn')) $('#dutyOn').checked = true; toast('✨ هاي اقتراحات، عدّل وبعدين «حفظ»'); }
+    catch (x) { toast(x.message, true); } S.busy = false; $('#dutyAuto').disabled = false; };
+  $('#dutyNow').onclick = async () => { $('#dutyNow').disabled = true;
+    try { await invoke({action: 'office_daily_now', sid: p.id}); toast(p.id === 'manager' ? '☀️ الملخص عم يتجهّز وبيوصلك على الجروب' : `▶ ${p.name} بلّش`); setTimeout(() => loadTasks(p.id), 1500); }
+    catch (x) { toast(x.message, true); } $('#dutyNow').disabled = false; };
+}
+function learnBox(p) {
+  const l = S.learn?.[p.id]; if (!l || ['manager'].includes(p.id)) return '';
+  const ready = Number(l.streak) >= 8;
+  return `<div class="sec box"><h3>🧠 سجل التعلّم <small class="m">(آخر 14 يوم)</small></h3>
+    <div class="row" style="gap:12px;flex-wrap:wrap;font-size:14px"><span>✅ ${l.ok} وافقت</span><span>✕ ${l.rej} رفضت</span><span>⚠️ ${l.err} ما زبطت</span><span>👍 ${l.up}</span><span>👎 ${l.dn}</span><span>📚 ${l.lessons} درس</span></div>
+    <p style="margin:8px 0 0">${p.auto ? '🤖 شغّال لحاله' : ready ? `<b style="color:var(--good)">جاهز يشتغل لحاله ✅</b> (${l.streak} موافقة ورا بعض). شغّل «🤖 بيشتغل لحاله» تحت.` : `لسا بيتعلّم: ${l.streak}/8 موافقات ورا بعض. كل 👍/👎 مع ملاحظة بيعلّمه أسرع.`}</p>
+    ${(l.last_lessons || []).length ? `<details><summary class="m">شو تعلّم منك</summary><ul style="margin:4px 0">${l.last_lessons.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}</div>`;
+}
+async function loadHumans() {
+  const el = $('#humBox'); if (!el) return;
+  let rows = []; try { rows = await rpc('office_humans', {days: 7}) || []; } catch (x) { el.innerHTML = `<div class="sec box"><p class="m">${/function|exist/i.test(x.message) ? 'شغّل office_daily.sql' : esc(x.message)}</p></div>`; return; }
+  el.innerHTML = `<div class="sec box"><h3>👥 الموظفين البشر <small class="m">(آخر 7 أيام)</small></h3>
+    <div style="overflow:auto"><table class="tbl" style="width:100%;font-size:13px"><tr><th>مين</th><th>ردود</th><th>محادثات</th><th>اليوم</th><th>متوسط الرد</th></tr>
+    ${rows.map(h => `<tr><td>${esc(h.name)}</td><td>${h.replies}</td><td>${h.convs}</td><td>${h.today}</td><td>${h.avg_min != null ? h.avg_min + ' د' : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="m">ما في ردود بشرية</td></tr>'}</table></div>
+    <small class="m">من المحادثات نفسها. «صندوق الصفحة» = ردود من فيسبوك مباشرة (ما بنعرف مين). ريم بتراجعهم كل يوم.</small></div>`;
+}
+
+/* ================= ☀️ اليوم: أول شاشة كل يوم ================= */
+$('#bToday').addEventListener('click', () => openToday());
+async function openToday() {
+  S.sel = '__today'; stopTour(); $('#drawer').classList.add('open');
+  $('#dh').innerHTML = `<div class="av" style="background:#f59e0b">☀️</div><div><h2>اليوم</h2><small class="m">${new Date().toLocaleDateString('ar-JO', {weekday: 'long', day: 'numeric', month: 'long'})}</small></div><button class="btn sm x" id="dx">✕</button>`;
+  $('#dx').onclick = closeDrawer;
+  $('#db').innerHTML = '<p class="m">⏳ …</p>';
+  const day = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+  const [br, tk, st, hm] = await Promise.all([
+    sb.from('office_tasks').select('result,created_at').eq('sid', 'manager').like('title', '☀️ ملخص الصبح%').order('id', {ascending: false}).limit(1),
+    sb.from('office_tasks').select('id,status,sid').in('status', ['approval', 'review', 'error', 'doing', 'todo']).neq('sid', 'owner').limit(200),
+    rpc('bot_stock').catch(() => []), rpc('office_humans', {days: 1}).catch(() => [])]);
+  const T = (tk.data || []).filter(t => t.sid && t.sid !== 'manager'), c = k => T.filter(t => k.includes(t.status)).length;
+  const neg = (st || []).filter(x => x.stock != null && Number(x.stock) < 0), buy = (st || []).filter(x => Number(x.to_buy) > 0);
+  const b = br.data?.[0], fresh = b && b.created_at.slice(0, 10) >= day.slice(0, 10);
+  const ov = S.ov?.stats || {};
+  if (S.sel !== '__today') return;
+  $('#db').innerHTML = `<div class="kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px">
+      <button class="box" data-go="board" style="text-align:center;cursor:pointer"><div style="font-size:24px;font-weight:800;color:var(--warn)">${c(['approval'])}</div><small>✋ بدها موافقتك</small></button>
+      <button class="box" data-go="board" style="text-align:center;cursor:pointer"><div style="font-size:24px;font-weight:800;color:var(--info)">${c(['review'])}</div><small>👀 جاهزة تشوفها</small></button>
+      <div class="box" style="text-align:center"><div style="font-size:24px;font-weight:800">${ov.sales?.today?.orders ?? '—'}</div><small>🛒 طلبات اليوم</small></div>
+      <div class="box" style="text-align:center"><div style="font-size:24px;font-weight:800">${ov.ops?.today?.parcels ?? '—'}</div><small>📦 طرود اليوم</small></div></div>
+    ${neg.length || buy.length || c(['error']) ? `<div class="sec box" style="border-color:#fecaca;background:#fef2f2"><h3>⚠️ انتبه</h3><ul style="margin:0">
+      ${buy.length ? `<li>لازم تشتري: ${buy.slice(0, 5).map(x => `${esc(x.name)} (${x.to_buy})`).join('، ')}</li>` : ''}
+      ${neg.length ? `<li>مخزون بالسالب (جرد قديم أو شراء ما انسجّل): ${neg.map(x => esc(x.name)).join('، ')}</li>` : ''}
+      ${c(['error']) ? `<li>${c(['error'])} مهمة ما زبطت</li>` : ''}</ul></div>` : ''}
+    <div class="sec box"><h3>☀️ ملخص الصبح من سامي</h3>${b ? `<div style="white-space:pre-wrap;font-size:14px">${esc(String(b.result || '').replace(/\*/g, ''))}</div><small class="m">${ago(b.created_at)}</small>` : '<p class="m">لسا ما انعمل.</p>'}
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="tdBrief">${fresh ? '🔁 حدّثه' : '☀️ اعمله هلأ'}</button></div></div>
+    ${(hm || []).length ? `<div class="sec box"><h3>👥 البنات اليوم</h3>${hm.map(h => `<div>${esc(h.name)}: ${h.today} رد${h.avg_min != null ? ` · متوسط الرد ${h.avg_min} د` : ''}</div>`).join('')}</div>` : ''}
+    <div class="row sec" style="gap:8px"><button class="btn pri" data-go="board">📋 المهام</button><button class="btn" data-go="launch">🚀 منتج جديد</button><button class="btn" data-go="manager">💬 احكي مع سامي</button></div>`;
+  $('#tdBrief').onclick = async () => { $('#tdBrief').disabled = true; try { await invoke({action: 'office_standup_now'}); toast('☀️ جاهز، وانبعت على الجروب'); openToday(); } catch (x) { toast(x.message, true); $('#tdBrief').disabled = false; } };
+  $('#db').querySelectorAll('[data-go]').forEach(x => x.onclick = () => { const g = x.dataset.go; g === 'board' ? openBoard() : g === 'launch' ? openLaunch() : select(g); });
+}
+// أول ما تفتح المكتب كل يوم: «اليوم» بينفتح لحاله
+function autoToday() { try { const d = new Date().toDateString(); if (localStorage.getItem('office_today') !== d) { localStorage.setItem('office_today', d); setTimeout(() => { if (!S.sel) openToday(); }, 1200); } } catch { /* */ } }
+
+/* ================= 🚀 منتج جديد: الفريق بيبحث ويسعّر ويجهّز الحملة ================= */
+$('#bLaunch').addEventListener('click', () => openLaunch());
+function openLaunch() {
+  S.sel = '__launch'; stopTour(); $('#drawer').classList.add('open'); S.lImg = null;
+  $('#dh').innerHTML = `<div class="av" style="background:#ea580c">🚀</div><div><h2>منتج جديد</h2><small class="m">ابعت الصنف، والفريق بيشتغل عليه متل موظفين حقيقيين</small></div><button class="btn sm x" id="dx">✕</button>`;
+  $('#dx').onclick = closeDrawer;
+  $('#db').innerHTML = `<div class="box"><label class="fld">شو المنتج؟<input id="lName" placeholder="مثلاً: مكنسة سيارة لاسلكية"></label>
+    <label class="fld">كلفة الحبة عليك (دينار، اختياري)<input id="lCost" type="number" step="0.01" inputmode="decimal" placeholder="إذا بتعرفها، الربح بيطلع أدق"></label>
+    <label class="fld">صورة المنتج (اختياري، بس مع الصورة سلمى بتعمل صور إعلان)<input id="lFile" type="file" accept="image/jpeg,image/png,image/webp"></label><div id="lPrev"></div>
+    <button class="btn pri" id="lGo" style="margin-top:8px">🚀 ابدأ</button></div>
+    <div class="box sec"><h3>شو رح يصير</h3><ol style="margin:0;padding-inline-start:20px;line-height:1.9">
+      <li>🔎 <b>يزن</b> بيبحث بالإنترنت: شو المنتج، أسعاره بالسوق، سعر المورد، وأقوى زوايا البيع</li>
+      <li>🎬 <b>نور</b> بتجيبلك روابط أحسن فيديوهات للمنتج</li>
+      <li>💰 <b>مازن</b> بيحسب السعر المقترح وربحك بالطلب، من أرقام إعلاناتك الحقيقية</li>
+      <li>📣 <b>مازن</b> بيجهّز خطة الحملة و3 نصوص إعلان</li>
+      <li>🎨 <b>سلمى</b> بتعمل صور إعلان (إذا رفعت صورة)</li>
+      <li>✅ المنتج بيتجهّز للسستم، وبينضاف <b>مخفي</b> بس بعد موافقتك</li></ol>
+      <small class="m">دقيقتين تقريباً، وبتوصلك رسالة وحدة على الواتساب فيها كل إشي. على الجروب كمان: «منتج جديد: اسم المنتج، كلفته 3».</small></div>`;
+  $('#lFile').onchange = async e => {
+    const f = e.target.files?.[0]; if (!f) return;
+    $('#lPrev').innerHTML = '<p class="m">⏳ عم ترفع الصورة…</p>';
+    try { const bmp = await createImageBitmap(f); const blob = await toJpeg(bmp, bmp.width, bmp.height); S.lImg = await upBlob(blob, 'jpg', 'image/jpeg');
+      $('#lPrev').innerHTML = `<img src="${URL.createObjectURL(blob)}" style="width:100%;max-height:220px;object-fit:contain;border-radius:10px;margin-top:6px" alt="">`; }
+    catch (x) { $('#lPrev').innerHTML = ''; toast(x.message, true); }
+  };
+  $('#lGo').onclick = async () => {
+    const text = $('#lName').value.trim(); if (!text && !S.lImg) return toast('اكتب اسم المنتج أو ارفع صورته', true);
+    $('#lGo').disabled = true;
+    try { const r = await invoke({action: 'office_launch', text, cost: Number($('#lCost').value) || 0, img: S.lImg || ''}); toast(`🚀 بلّشنا (#${r.id})، دقيقتين وبيجهز`); openBoard(); }
+    catch (x) { toast(x.message, true); $('#lGo').disabled = false; }
+  };
+}
+
+/* ================= 📦 دانا: المخزون الآن + رواجع وجرد من المكتب ================= */
+async function loadWh(p) {
+  const el = $('#whBox'); if (!el) return;
+  let rows = [];
+  try { rows = await rpc('bot_stock') || []; } catch (x) { el.innerHTML = `<div class="sec box"><p class="m">${esc(x.message)}</p></div>`; return; }
+  const f = v => v == null ? '؟' : Math.round(Number(v) * 10) / 10;
+  const sorted = rows.slice().sort((a, b) => Number(b.to_buy) - Number(a.to_buy) || Number(b.out_today) - Number(a.out_today));
+  el.innerHTML = `<div class="sec box" style="border-color:#99f6e4;background:#f0fdfa"><h3>📦 المخزون الآن</h3>
+    <div style="overflow:auto"><table class="tbl" style="width:100%;font-size:13px"><tr><th>المنتج</th><th>بالمستودع</th><th>محجوز</th><th>متاح</th><th>طلع اليوم</th><th>لازم تشتري</th></tr>
+    ${sorted.map(r => `<tr><td>${esc(r.name)}</td><td><b style="${Number(r.stock) < 0 ? 'color:var(--bad)' : ''}">${f(r.stock)}</b></td><td>${f(r.reserved)}</td><td>${f(r.free)}</td><td>${Number(r.out_today) ? '−' + f(r.out_today) : '—'}</td><td>${Number(r.to_buy) > 0 ? `<b style="color:var(--bad)">${r.to_buy}</b>` : '✓'}</td></tr>`).join('') || '<tr><td colspan="6" class="m">ما في منتجات</td></tr>'}</table></div>
+    <small class="m">بالمستودع = آخر جرد + المشتريات − اللي انطبع + الرواجع اللي وصلت. محجوز = طلبات مؤكدة لسا ما انطبعت.</small>
+    <h3 style="margin-top:10px">✍️ ابعت لـ${esc(p.name)}</h3>
+    <textarea id="whIn" placeholder="رواجع: «رجع 100473 100480 100491»\nجرد: «جرد: رول وبر 45، مكنسة 12»\nبضاعة: «وصلت 100 رول وبر بـ 0.4»"></textarea>
+    <div class="row" style="margin-top:6px"><button class="btn pri sm" id="whGo">ابعت</button><small class="m">بتجهّز وبتستنى موافقتك. على الواتساب: ابعت صور البوالص مع كلمة «رواجع».</small></div><div id="whOut"></div></div>`;
+  $('#whGo').onclick = async () => {
+    const t = $('#whIn').value.trim(); if (!t) return toast('اكتب شو بدك', true);
+    $('#whGo').disabled = true; S.busy = true;
+    try { const r = await invoke({action: 'office_wh', text: t}); $('#whOut').innerHTML = `<div class="box" style="white-space:pre-wrap;margin-top:8px">${esc(r.reply)}</div>`; $('#whIn').value = ''; setTimeout(() => loadTasks(p.id), 800); }
+    catch (x) { toast(x.message, true); }
+    S.busy = false; $('#whGo').disabled = false;
+  };
+}
+
 /* ================= 📝 مهمة مباشرة + تقرير يومي (يزن وأي موظف جديد) ================= */
 function runBox(p) {
   return `<div class="sec box" style="border-color:#bae6fd;background:#f0f9ff"><h3>📝 اعطي ${esc(p.name)} مهمة مباشرة</h3>
     ${p.notes ? `<p class="m" style="margin:0 0 6px"><b>شغله:</b> ${esc(String(p.notes).slice(0, 300))}</p>` : ''}
-    <textarea id="runIn" placeholder="${/توصيل|شحن|شركات/.test(p.role || '') ? 'مثلاً: اعطيني تقرير عن شركات التوصيل آخر أسبوع، مين أحسن ومين لازم نوقف معه' : 'مثلاً: اكتبلي 3 نصوص إعلان لرول الوبر'}"></textarea>
-    <div class="row" style="margin-top:6px;justify-content:space-between"><button class="btn pri sm" id="runGo">ابعت</button>
-    <label class="row" style="gap:6px"><input type="checkbox" id="runDaily" ${p.daily ? 'checked' : ''}> 📅 تقرير يومي الصبح (9:40)</label></div>
-    <small class="m">النتيجة بتوصل لـ «📋 مهامه» تحت. التقرير اليومي بينعمل لحاله كل يوم وبيستنى مراجعتك.</small></div>`;
+    <textarea id="runIn" placeholder="${p.skill === 'warehouse' ? 'مثلاً: شو لازم نشتري هالأسبوع؟ وأي منتج بطيء؟' : /توصيل|شحن|شركات/.test(p.role || '') ? 'مثلاً: اعطيني تقرير عن شركات التوصيل آخر أسبوع، مين أحسن ومين لازم نوقف معه' : 'مثلاً: اكتبلي 3 نصوص إعلان لرول الوبر'}"></textarea>
+    <div class="row" style="margin-top:6px"><button class="btn pri sm" id="runGo">ابعت</button><small class="m">النتيجة بتوصل لـ «📋 مهامه» تحت. شغله اليومي فوق بـ «📅».</small></div></div>`;
 }
 function bindRun(p) {
   $('#runGo') && ($('#runGo').onclick = async () => {
@@ -613,7 +751,6 @@ function bindRun(p) {
     try { await invoke({action: 'office_run', sid: p.id, text: t}); toast(`📝 ${p.name} بلّش`); $('#runIn').value = ''; setTimeout(() => loadTasks(p.id), 1200); } catch (x) { toast(x.message, true); }
     $('#runGo').disabled = false;
   });
-  $('#runDaily') && ($('#runDaily').onchange = async e => { try { await rpc('office_staff_daily', {sid: p.id, on_: e.target.checked}); toast(e.target.checked ? '📅 صار يعمل تقرير كل يوم الصبح' : 'وقف التقرير اليومي'); await refresh(); } catch (x) { toast(x.message, true); e.target.checked = !e.target.checked; } });
 }
 
 /* ================= 🎨 سلمى ونور: اشتغل عليها مباشرة (رفع صورة/فيديو، منتج، أو تعديل نتيجة) ================= */
@@ -704,24 +841,46 @@ function bindMake(p) {
 // 📋 لوحة المهام: كل المهام اللي إجت من وليد وتوزيعها
 $('#bBoard').addEventListener('click', () => openBoard());
 async function openBoard() { S.sel = '__board'; stopTour(); $('#drawer').classList.add('open'); delete $('#db').dataset.board; await paintBoard(); }
+// لوحة المهام مرتبة حسب شو مطلوب منك: موافقة، مراجعة، عم يشتغلوا، ما زبطت، خلصت
 async function paintBoard() {
   if (S.sel !== '__board') return;
-  const {data} = await sb.from('office_tasks').select('*').order('id', {ascending: false}).limit(80);
-  const all = data || [], parents = all.filter(t => !t.parent_id && (!t.sid || t.sid === 'manager')), kids = all.filter(t => t.parent_id), hr = all.filter(t => !t.parent_id && t.sid === 'hr');
-  const direct = all.filter(t => !t.parent_id && t.sid && !['manager', 'hr'].includes(t.sid));
-  const wait = all.filter(t => ['review', 'approval'].includes(t.status)).length;
-  $('#dh').innerHTML = `<div class="av" style="background:#4f46e5">📋</div><div><h2>المهام</h2><small class="m">${wait ? `${wait} شغل بانتظار مراجعتك` : 'كل إشي ماشي'}</small></div><button class="btn sm x" id="dx">✕</button>`;
+  const {data} = await sb.from('office_tasks').select('*').order('id', {ascending: false}).limit(120);
+  const all = data || [];
+  const launches = all.filter(t => !t.parent_id && t.action?.type === 'launch').slice(0, 5);
+  const parents = all.filter(t => !t.parent_id && (!t.sid || t.sid === 'manager') && t.action?.type !== 'launch');
+  const work = all.filter(t => t.sid && t.sid !== 'manager');
+  const by = st => work.filter(t => st.includes(t.status));
+  const ap = by(['approval']), rv = by(['review']), dg = by(['doing', 'todo']), er = by(['error']), dn = by(['done', 'rejected']).slice(0, 25);
+  $('#dh').innerHTML = `<div class="av" style="background:#4f46e5">📋</div><div><h2>المهام</h2><small class="m">${ap.length ? `✋ ${ap.length} بدها موافقتك` : ''}${ap.length && rv.length ? ' · ' : ''}${rv.length ? `👀 ${rv.length} جاهزة تشوفها` : ''}${!ap.length && !rv.length ? 'ما في إشي بستناك' : ''}</small></div><button class="btn sm x" id="dx">✕</button>`;
   $('#dx').onclick = closeDrawer;
-  const html = (S.admin ? managerBox() : '') + parents.map(t => {
-    const ks = kids.filter(k => k.parent_id === t.id), st = TS[t.status] || [t.status, ''];
-    return `<div class="sec"><div class="box" style="border-color:#c7d2fe"><div class="row" style="justify-content:space-between"><b>👑 ${esc(t.title)}</b><span class="pill ${st[1]}">${st[0]}</span></div>
-      ${t.result ? `<p style="margin:6px 0 0">🧑‍💼 <b>سامي:</b> ${esc(t.result)}</p>` : ''}<small class="m">${ago(t.created_at)}</small></div>${ks.map(taskCard).join('')}</div>`;
-  }).join('') + (direct.length ? `<div class="sec"><h3>🎨 شغل مباشر (من المحادثة أو الرفع)</h3>${direct.map(taskCard).join('')}</div>` : '') + (hr.length ? `<div class="sec"><h3>👥 مقابلات ريم</h3>${hr.map(taskCard).join('')}</div>` : '') + (!parents.length && !hr.length && !direct.length ? '<p class="m sec">لسا ما في مهام. اكتب مهمة فوق.</p>' : '');
+  const sec = (title, list, extra = '', open = true) => list.length ? `<div class="sec">${open ? `<h3>${title} <small class="m">(${list.length})</small></h3>${extra}${list.map(taskCard).join('')}` : `<details><summary><b>${title}</b> <small class="m">(${list.length})</small></summary>${list.map(taskCard).join('')}</details>`}</div>` : '';
+  const kidsOf = id => all.filter(k => k.parent_id === id);
+  const parentRow = t => { const ks = kidsOf(t.id), d = ks.filter(k => ['done', 'rejected'].includes(k.status)).length;
+    return `<div class="box"><div class="row" style="justify-content:space-between"><b>👑 ${esc(t.title)}</b><small class="m">#${t.id} · ${d}/${ks.length} خلصت · ${ago(t.created_at)}</small></div>
+      ${t.result ? `<details><summary class="m" style="cursor:pointer">خطة سامي</summary><p style="margin:6px 0 0;white-space:pre-wrap">${esc(t.result)}</p></details>` : ''}
+      ${ks.length ? `<div class="m" style="font-size:13px;margin-top:4px">${ks.map(k => `${esc(byId(k.sid)?.emoji || '🙂')} ${esc(byId(k.sid)?.name || k.sid)}: ${esc((TS[k.status] || [k.status])[0])}`).join(' · ')}</div>` : ''}</div>`; };
+  const html = (S.admin ? managerBox() : '')
+    + (launches.length ? `<div class="sec"><h3>🚀 منتجات جديدة</h3>${launches.map(t => { const ks = kidsOf(t.id);
+        return `<div class="box" style="border-color:#fdba74"><div class="row" style="justify-content:space-between"><b>${esc(t.title)}</b><small class="m">#${t.id} · ${ago(t.created_at)}</small></div>
+          <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">${ks.map(k => `<span class="pill ${(TS[k.status] || ['', ''])[1]}" title="${esc((TS[k.status] || [k.status])[0])}">${esc(k.title)} ${k.status === 'done' || k.status === 'review' ? '✓' : k.status === 'approval' ? '✋' : k.status === 'error' ? '⚠️' : '⏳'}</span>`).join('')}</div></div>`; }).join('')}<small class="m">كل خطوة بتلاقيها تحت بمكانها (جاهزة / بدها موافقتك).</small></div>` : '')
+    + sec('✋ بدها موافقتك', ap)
+    + sec('👀 جاهزة تشوفها', rv, S.admin && rv.length > 1 ? `<button class="btn sm" id="bulkDone" style="margin-bottom:6px">✅ خلّص كل الجاهزة (${rv.length})</button><small class="m"> اللي ما بتراجعه خلال 3 أيام بيتأرشف لحاله.</small>` : '')
+    + sec('⏳ عم يشتغلوا', dg)
+    + sec('⚠️ ما زبطت', er)
+    + (parents.length ? `<div class="sec"><details><summary><b>👑 مهام سامي</b> <small class="m">(${parents.length})</small></summary>${parents.slice(0, 15).map(parentRow).join('')}</details></div>` : '')
+    + sec('✅ خلصت', dn, '', false)
+    + (!all.length ? '<p class="m sec">لسا ما في مهام. اكتب مهمة فوق.</p>' : '');
   const db = $('#db');
   if (db.dataset.board === html) { pollVideos(all); return schedBoard(all); }   // ما تغيّر إشي: ما بنرسم (الفيديو ما بيوقف)
   const tv = $('#taskIn')?.value || '';
   db.innerHTML = html; db.dataset.board = html; if (tv && $('#taskIn')) $('#taskIn').value = tv;
   if (S.admin) bindManagerHr({id: 'manager'});
+  $('#bulkDone') && ($('#bulkDone').onclick = async () => {
+    if (!confirm(`أخلّص ${rv.length} مهمة جاهزة؟ (المهام اللي بدها موافقة ما بتتأثر)`)) return;
+    $('#bulkDone').disabled = true;
+    for (const t of rv) { try { await rpc('office_task_set', {tid: t.id, st: 'done'}); } catch { /* */ } }
+    toast('✅ خلصوا'); delete db.dataset.board; paintBoard();
+  });
   pollVideos(all);
   schedBoard(all);
 }
