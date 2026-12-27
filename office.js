@@ -31,7 +31,7 @@ async function boot() {
   try { S.me = await rpc('bot_me'); } catch { S.me = null; }
   S.admin = S.me?.perm === 'edit';
   if (!(S.admin || (S.me?.roles || []).includes('ads'))) { $('#noperm').hidden = false; return; }
-  $('#hud').hidden = false; $('#hint').hidden = false; $('#bAdd').hidden = !S.admin; $('#bMeet').hidden = !S.admin;
+  $('#hud').hidden = false; $('#hint').hidden = false; $('#bAdd').hidden = !S.admin; $('#bMeet').hidden = !S.admin; $('#bBoard').hidden = !S.admin;
   initScene();
   await refresh();
   setInterval(() => { if (!document.hidden) refresh(); }, 20000);
@@ -47,13 +47,15 @@ $('#lform').addEventListener('submit', async e => {
 async function refresh() {
   try { S.ov = await rpc('office_overview'); } catch (x) { return toast(x.message, true); }
   try { S.rw = await rpc('office_rewards'); } catch { S.rw = S.rw || {by: {}, lessons: []}; }
+  if (S.admin) { try { S.costs = await rpc('office_costs'); } catch { S.costs = S.costs || {}; } }
   if (S.admin) { const {data} = await sb.from('office_meetings').select('id,status,attendees,created_at').eq('status', 'running').order('id', {ascending: false}).limit(1); S.meet = data?.[0] && Date.now() - Date.parse(data[0].created_at) < 15 * 60e3 ? data[0] : null; }
   const staff = S.ov.staff || [];
   build(staff);
-  const cost = Object.values(S.ov.stats || {}).reduce((t, x) => t + Number(x?.cost || 0), 0);
+  const cost = Object.values(S.ov.stats || {}).reduce((t, x) => t + Number(x?.cost || 0), 0) + Object.entries(S.costs || {}).filter(([k]) => !['sales', 'ads'].includes(k)).reduce((t, [, x]) => t + Number(x?.cost || 0), 0);
   $('#hStaff').innerHTML = `👥 <b>${staff.filter(x => x.active && !x.planned).length}</b> شغّالين · ${staff.filter(x => x.planned).length} قيد التجهيز`;
   $('#hCost').innerHTML = `💵 كلفة الشهر <b>$${n2(cost)}</b>`;
-  if (S.sel && S.sel !== '__new' && S.sel !== '__meet') paintDrawer();
+  if (S.sel && !['__new', '__meet', '__board'].includes(S.sel)) paintDrawer();
+  if (S.sel === '__board') paintBoard();
   if (meetSign) meetSign.element.innerHTML = S.meet ? '🔴 اجتماع شغّال هلأ' : '🗣 غرفة الاجتماعات';
 }
 
@@ -78,7 +80,10 @@ function stateOf(p) {
     if (l?.status === 'running' && Date.now() - Date.parse(l.at) < 15 * 60e3) return {k: 'run', t: '🔎 ' + (l.progress || 'عم يحلل الإعلانات…')};
     return {k: 'on', t: l ? `📄 آخر تقرير ${ago(l.at)}` : '☕ جاهز لأول تقرير'};
   }
-  return {k: 'on', t: 'جاهز'};
+  const c = S.costs?.[p.id];
+  if (c?.open) return {k: 'run', t: '⚙️ ' + (c.last || 'عم يشتغل على مهمة')};
+  if (c?.review) return {k: 'on', t: `📬 ${c.review} شغل بانتظارك`};
+  return {k: 'on', t: c?.done ? `☕ خلّص ${c.done} مهمة هالشهر` : '☕ جاهز'};
 }
 
 /* ================= المشهد 3D ================= */
@@ -316,12 +321,11 @@ function select(id) { S.sel = id; stopTour(); flyTo(id); $('#drawer').classList.
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 function closeDrawer() { S.sel = null; $('#drawer').classList.remove('open'); stopRec(); }
 const NEED = {
-  video: ['بيعمل فيديوهات إعلانات قصيرة (صورة المنتج ← فيديو متحرك) بموديل فيديو AI، وبيكتب النص والصوت، وبيراجع الجودة قبل ما يسلّمك.',
-    'بيشتغل على حسابك بعلي بابا (Model Studio) بموديل الفيديو Wan، فما بدك حساب جديد. الكلفة على كل ثانية فيديو.', 'الشغل: صورة المنتج + الفكرة ← 3 فيديوهات ← فحص جودة ← بتوافق إنت.'],
+  video: ['بتعمل فيديو 5 ثواني من صورة المنتج الحقيقية (موديل Wan على حسابك بعلي بابا) مع نص الإعلان وفحص جودة. اعطي المهمة لسامي، أو احكيلها شو بدك.'],
+  design: ['بتعمل صورة إعلان من صورة المنتج الحقيقية (المنتج بيضل نفسه) مع نص الإعلان. اعطي المهمة لسامي.'],
   manager: ['بتحكيله المهمة، وهو بيقسّمها على الموظفين وبيجمعلك النتيجة، وأي إشي بيطلع برّا بيرجعلك للموافقة.'],
   hr: ['بتحكيلها «بدنا موظف لكذا»، وهي بتجرّب كل الموديلات على نفس المهمة وبتقارن الجودة والسرعة والكلفة، وبترشحلك الأحسن.'],
   creative: ['بيقرأ تقارير مازن (خبير الإعلانات) وبيطلع أفكار وزوايا ونصوص جديدة للمنتجات.'],
-  design: ['بتعمل صور إعلانات وبوستات من صور منتجاتك، وبتعطيك كم خيار.'],
   call: ['بتأكد الطلبات وبتتابع العالق على الواتساب، بعد ما يزبط رقم الواتساب الجديد والقوالب.'],
 };
 function paintDrawer() {
@@ -348,8 +352,11 @@ function paintDrawer() {
     perf = `<div class="kpis"><div class="kpi"><b>${st.month?.reports ?? 0}</b><span>تقارير الشهر</span></div><div class="kpi"><b>$${n2(st.cost)}</b><span>كلفته الشهر</span></div>
       <div class="kpi"><b>${st.auto ? 'شغّال' : 'مطفي'}</b><span>التقارير التلقائية</span></div></div>
       ${st.last?.headline ? `<div class="box"><h3>آخر خلاصة</h3>${esc(st.last.headline)}</div>` : ''}<div id="adsbox"></div>`;
-  } else if (NEED[p.id] || p.planned) {
+  } else if (p.planned) {
     perf = `<div class="box"><h3>🛠 قيد التجهيز</h3>${(NEED[p.id] || ['مكتبه جاهز، والشغل رح ينضاف.']).map(x => `<p style="margin:4px 0">${esc(x)}</p>`).join('')}</div>`;
+  } else {
+    const c = S.costs?.[p.id] || {};
+    perf = `<div class="kpis"><div class="kpi"><b>${c.done ?? 0}</b><span>مهام خلصت هالشهر</span></div><div class="kpi"><b>${c.open ?? 0}</b><span>عم يشتغل عليها</span></div><div class="kpi"><b>${c.review ?? 0}</b><span>بانتظار مراجعتك</span></div><div class="kpi"><b>$${n2(c.cost)}</b><span>كلفته هالشهر</span></div></div>${NEED[p.id] ? `<p class="m">${esc(NEED[p.id][0])}</p>` : ''}`;
   }
   const core = ['sales', 'ops', 'ads'].includes(p.id);
   $('#db').innerHTML = `<div class="row"><span class="pill ${s.k === 'off' ? 'p-off' : p.planned ? 'p-pl' : 'p-on'}">${s.k === 'off' ? '⏸ موقف' : p.planned ? '🛠 قيد التجهيز' : '● شغّال'}</span>
@@ -358,7 +365,11 @@ function paintDrawer() {
     ${S.admin ? `<div class="row sec">${p.active ? `<button class="btn bad sm" id="tOff">⏸ إيقاف</button>` : `<button class="btn ok sm" id="tOn">▶ تشغيل</button>`}
       <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
-    <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>${rewardBox(p)}`;
+    ${S.admin && p.id === 'manager' ? managerBox() : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}
+    ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="max-height:340px;overflow:auto"><p class="m">…</p></div>
+      <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1"><button class="btn pri sm" id="chatGo">ابعت</button></div></div>` : ''}
+    <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
+    ${S.admin ? `<div class="sec"><h3>📋 مهامه</h3><div id="taskBox"><p class="m">…</p></div></div>` : ''}${rewardBox(p)}`;
   if (S.admin) {
     const tog = async on => {
       if (!on && p.id === 'sales' && !confirm('إيقاف لينا يعني البوت رح يوقف عن الرد على كل الزباين. متأكد؟')) return;
@@ -370,6 +381,7 @@ function paintDrawer() {
     $('#rm') && ($('#rm').onclick = async () => { if (!confirm(`تشيل ${p.name} من المكتب؟`)) return; try { await rpc('office_staff_remove', {sid: p.id}); closeDrawer(); toast('انشال، والمكتب صغر'); await refresh(); } catch (x) { toast(x.message, true); } });
   }
   bindReward(p);
+  if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); }
   if (p.id === 'ads') paintAds();
 }
 const perfBar = (t, v, good) => v == null ? '' : `<div class="box"><div class="row" style="justify-content:space-between"><b>${t}</b><b>${v}%</b></div><div class="bar"><i style="width:${Math.min(100, v / good * 100)}%;background:${v >= good * 0.8 ? '#16a34a' : v >= good * 0.5 ? '#f59e0b' : '#ef4444'}"></i></div></div>`;
@@ -430,6 +442,113 @@ document.addEventListener('click', async e => {
   }
 });
 const rateBtns = (sid, kind, ref, ctx = '') => S.admin ? `<span class="row" style="gap:4px"><button class="btn sm" data-rate="${esc(sid)}|1|${kind}|${ref}|${esc(ctx)}" title="ممتاز">👍</button><button class="btn sm" data-rate="${esc(sid)}|-1|${kind}|${ref}|${esc(ctx)}" title="مش هيك">👎</button></span>` : '';
+
+
+/* ================= 💬 المحادثة، 📋 المهام، 👥 التوظيف ================= */
+const TS = {todo: ['بالدور', 'p-pl'], doing: ['عم يشتغل', 'p-pl'], review: ['بانتظار مراجعتك', 'p-on'], approval: ['✋ بدها موافقتك', 'p-pl'], done: ['خلصت', 'p-on'], rejected: ['مرفوضة', 'p-off'], error: ['ما زبطت', 'p-off']};
+async function loadChat(p) {
+  const {data} = await sb.from('office_chat').select('who,text,created_at').eq('sid', p.id).order('id', {ascending: false}).limit(30);
+  const box = $('#chatBox'); if (!box) return;
+  const list = (data || []).reverse();
+  box.innerHTML = list.map(m => chatBub(m.who, m.text, p)).join('') || `<p class="m">احكي مع ${esc(p.name)} عن شغله، اسأله، أو اعطيه ملاحظة.</p>`;
+  box.scrollTop = 1e6;
+  const go = async () => {
+    const t = $('#chatIn').value.trim(); if (!t) return;
+    $('#chatIn').value = ''; box.insertAdjacentHTML('beforeend', chatBub('owner', t, p) + `<p class="m" id="typing">${esc(p.name)} عم يكتب…</p>`); box.scrollTop = 1e6;
+    try { const r = await invoke({action: 'office_chat', sid: p.id, text: t}); $('#typing')?.remove(); box.insertAdjacentHTML('beforeend', chatBub('staff', r.reply, p)); box.scrollTop = 1e6; }
+    catch (x) { $('#typing')?.remove(); toast(x.message, true); }
+  };
+  $('#chatGo').onclick = go; $('#chatIn').onkeydown = e => { if (e.key === 'Enter') go(); };
+}
+const chatBub = (who, text, p) => who === 'owner'
+  ? `<div class="bub owner"><div class="av2" style="background:#b45309">👑</div><div class="tx"><b>وليد</b>${esc(text)}</div></div>`
+  : `<div class="bub"><div class="av2" style="background:${esc(p.color || '#64748b')}">${esc(p.emoji || '')}</div><div class="tx"><b>${esc(p.name)}</b><span style="white-space:pre-wrap">${esc(text)}</span></div></div>`;
+async function loadTasks(sid) {
+  const {data} = await sb.from('office_tasks').select('*').eq('sid', sid).order('id', {ascending: false}).limit(15);
+  const box = $('#taskBox'); if (!box) return;
+  box.innerHTML = (data || []).map(taskCard).join('') || '<p class="m">ما في مهام لسا. اعطي مهمة لسامي وهو بيوزّعها.</p>';
+  pollVideos(data || []);
+}
+function hrView(t) {
+  let j = null; try { j = JSON.parse(t.result); } catch { return ''; }
+  if (!j?.hr) return '';
+  const sc = Object.fromEntries((j.scores || []).map(x => [x.model, x]));
+  return `<div class="box"><b>👥 نتيجة المقابلات:</b> ${esc(j.role || '')}
+    ${(j.answers || []).map(a => `<details style="margin-top:6px"><summary><b>${esc(a.model)}</b> ${a.model === j.pick ? '🏆' : ''} — ${sc[a.model] ? `<b>${n2(sc[a.model].score)}/10</b>` : ''} · $${n2(a.cost)} · ${Math.round((a.ms || 0) / 1000)} ث ${a.err ? '· ❌ ما جاوب' : ''}</summary>
+      ${sc[a.model]?.why ? `<p class="m">${esc(sc[a.model].why)}</p>` : ''}<div style="white-space:pre-wrap;font-size:13.5px">${esc(a.text || a.err || '')}</div></details>`).join('')}
+    <p><b>ترشيح ريم: ${esc(j.pick)}</b> — ${esc(j.reason || '')}</p></div>`;
+}
+function taskCard(t) {
+  const st = TS[t.status] || [t.status, ''];
+  const hr = String(t.result || '').startsWith('{"hr"') ? hrView(t) : '';
+  const media = (t.media || []).map(m => m.type === 'video' ? `<video src="${esc(m.url)}" controls playsinline style="width:100%;border-radius:10px;margin-top:6px;background:#000"></video>` : `<a href="${esc(m.url)}" target="_blank"><img src="${esc(m.url)}" style="width:100%;border-radius:10px;margin-top:6px" alt=""></a>`).join('');
+  const who = byId(t.sid);
+  return `<div class="box"><div class="row" style="justify-content:space-between"><b>${who ? esc(who.emoji || '') + ' ' : ''}${esc(t.title)}</b><span class="pill ${st[1]}">${st[0]}</span></div>
+    ${hr || (t.result ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:6px">${esc(t.result)}</div>` : '')}${media}
+    ${t.ref_kind === 'report' ? `<button class="btn sm" data-goads="${t.ref_id}" style="margin-top:6px">📊 افتح التقرير</button>` : ''}
+    ${t.needs_approval ? `<p style="margin:6px 0 0"><b>✋ بده موافقتك:</b> ${esc(t.needs_approval)}</p>` : ''}
+    ${['review', 'approval'].includes(t.status) ? `<div class="row" style="margin-top:8px"><button class="btn ok sm" data-appr="${t.id}|1">${t.status === 'approval' ? '✅ موافق، نفّذ' : '✅ تمام'}</button><button class="btn bad sm" data-appr="${t.id}|0">✕ ارفض</button>${t.sid ? rateBtns(t.sid, 'task', t.id, 'مهمة «' + String(t.title).slice(0, 30).replace(/[|]/g, ' ') + '»') : ''}</div>` : ''}
+    <small class="m">${ago(t.created_at)}${t.cost ? ` · $${n2(t.cost)}` : ''}</small></div>`;
+}
+let vPoll = null;
+function pollVideos(list) {
+  const ids = list.filter(t => t.status === 'doing' && t.action?.dash === 'video').map(t => t.id);
+  if (!ids.length || vPoll) return;
+  vPoll = setTimeout(async () => { vPoll = null; for (const tid of ids) { try { await invoke({action: 'office_task_poll', tid}); } catch { /* */ } } if (S.sel === '__board') paintBoard(); else if (S.sel) paintDrawer(); }, 15000);
+}
+document.addEventListener('click', async e => {
+  const a = e.target.closest('[data-appr]');
+  if (a) { const [tid, ok] = a.dataset.appr.split('|'); a.disabled = true; try { await invoke({action: 'office_approve', tid: Number(tid), ok: ok === '1'}); toast(ok === '1' ? '✅ تم' : 'انرفضت'); await refresh(); if (S.sel === '__board') paintBoard(); else paintDrawer(); } catch (x) { toast(x.message, true); a.disabled = false; } return; }
+  const g = e.target.closest('[data-goads]');
+  if (g) { select('ads'); setTimeout(() => openRep(Number(g.dataset.goads)), 600); }
+});
+function managerBox() {
+  return `<div class="sec box" style="border-color:#c7d2fe;background:#eef2ff"><h3>📋 اعطي سامي مهمة</h3>
+    <textarea id="taskIn" placeholder="مثلاً: بدنا نخلّص كمية رول الوبر هالأسبوع: حللوا الإعلانات، طلعولي 3 أفكار إعلان، وصورة وفيديو للرول"></textarea>
+    <button class="btn pri sm" id="taskGo" style="margin-top:6px">ابعت المهمة</button><small class="m"> سامي بيقسّمها على الموظفين، وكل نتيجة بترجعلك للمراجعة.</small></div>`;
+}
+function hrBox() {
+  const staff = (S.ov?.staff || []).filter(p => p.id !== 'hr');
+  return `<div class="sec box" style="border-color:#fbcfe8;background:#fdf2f8"><h3>👥 مقابلات: مين أحسن موديل؟</h3>
+    <label class="fld">للوظيفة<select id="hrSid"><option value="">— وظيفة جديدة (اكتبها تحت) —</option>${staff.map(p => `<option value="${esc(p.id)}">${esc(p.emoji || '')} ${esc(p.name)}: ${esc(String(p.role).slice(0, 40))}</option>`).join('')}</select></label>
+    <label class="fld">وصف الوظيفة (إذا جديدة)<input id="hrRole" placeholder="مثلاً: كاتب نصوص إعلانات بلهجة أردنية"></label>
+    <label class="fld">مهمة التجربة (نفسها لكل الموديلات)<textarea id="hrTest" placeholder="مثلاً: اكتبلي نص إعلان قصير لرول إزالة الوبر، 10 حبات بـ 10 دنانير"></textarea></label>
+    <button class="btn pri sm" id="hrGo">ابدأ المقابلات</button><small class="m"> بتجرّب: Qwen4-Max، Claude Haiku، Claude Sonnet، وبتقارن الجودة والكلفة.</small></div>`;
+}
+function bindManagerHr(p) {
+  if (p.id === 'manager' && $('#taskGo')) $('#taskGo').onclick = async () => {
+    const t = $('#taskIn').value.trim(); if (!t) return toast('اكتب المهمة', true);
+    $('#taskGo').disabled = true;
+    try { await invoke({action: 'office_task', text: t}); toast('📋 سامي استلم المهمة وعم يوزّعها…'); $('#taskIn').value = ''; setTimeout(() => openBoard(), 800); } catch (x) { toast(x.message, true); }
+    $('#taskGo').disabled = false;
+  };
+  if (p.id === 'hr' && $('#hrGo')) $('#hrGo').onclick = async () => {
+    const sid = $('#hrSid').value, role = $('#hrRole').value.trim(), test = $('#hrTest').value.trim();
+    if (!test || (!sid && !role)) return toast('اختار الوظيفة (أو اكتبها) واكتب مهمة التجربة', true);
+    $('#hrGo').disabled = true;
+    try { await invoke({action: 'office_hr', sid, role, test}); toast('👥 ريم بلّشت المقابلات… دقيقة تقريباً'); setTimeout(() => loadTasks('hr'), 1500); } catch (x) { toast(x.message, true); }
+    $('#hrGo').disabled = false;
+  };
+}
+// 📋 لوحة المهام: كل المهام اللي إجت من وليد وتوزيعها
+$('#bBoard').addEventListener('click', () => openBoard());
+async function openBoard() { S.sel = '__board'; stopTour(); $('#drawer').classList.add('open'); await paintBoard(); }
+async function paintBoard() {
+  if (S.sel !== '__board') return;
+  const {data} = await sb.from('office_tasks').select('*').order('id', {ascending: false}).limit(80);
+  const all = data || [], parents = all.filter(t => !t.parent_id && t.sid !== 'hr'), kids = all.filter(t => t.parent_id), hr = all.filter(t => !t.parent_id && t.sid === 'hr');
+  const wait = all.filter(t => ['review', 'approval'].includes(t.status)).length;
+  $('#dh').innerHTML = `<div class="av" style="background:#4f46e5">📋</div><div><h2>المهام</h2><small class="m">${wait ? `${wait} شغل بانتظار مراجعتك` : 'كل إشي ماشي'}</small></div><button class="btn sm x" id="dx">✕</button>`;
+  $('#dx').onclick = closeDrawer;
+  $('#db').innerHTML = (S.admin ? managerBox() : '') + parents.map(t => {
+    const ks = kids.filter(k => k.parent_id === t.id), st = TS[t.status] || [t.status, ''];
+    return `<div class="sec"><div class="box" style="border-color:#c7d2fe"><div class="row" style="justify-content:space-between"><b>👑 ${esc(t.title)}</b><span class="pill ${st[1]}">${st[0]}</span></div>
+      ${t.result ? `<p style="margin:6px 0 0">🧑‍💼 <b>سامي:</b> ${esc(t.result)}</p>` : ''}<small class="m">${ago(t.created_at)}</small></div>${ks.map(taskCard).join('')}</div>`;
+  }).join('') + (hr.length ? `<div class="sec"><h3>👥 مقابلات ريم</h3>${hr.map(taskCard).join('')}</div>` : '') + (!parents.length && !hr.length ? '<p class="m sec">لسا ما في مهام. اكتب مهمة فوق.</p>' : '');
+  if (S.admin) bindManagerHr({id: 'manager'});
+  pollVideos(all);
+  if (all.some(t => ['doing', 'todo'].includes(t.status))) { clearTimeout(S.bT); S.bT = setTimeout(() => { if (S.sel === '__board') paintBoard(); }, 6000); }
+}
 
 /* ================= 🗣 غرفة الاجتماعات ================= */
 $('#bMeet').addEventListener('click', () => openMeet());
