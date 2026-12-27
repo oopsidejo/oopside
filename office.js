@@ -47,16 +47,33 @@ $('#lform').addEventListener('submit', async e => {
 async function refresh() {
   try { S.ov = await rpc('office_overview'); } catch (x) { return toast(x.message, true); }
   try { S.rw = await rpc('office_rewards'); } catch { S.rw = S.rw || {by: {}, lessons: []}; }
-  if (S.admin) { try { S.costs = await rpc('office_costs'); } catch { S.costs = S.costs || {}; } }
+  if (S.admin) { rpc('office_stale').catch(() => {}); try { S.costs = await rpc('office_costs'); } catch { S.costs = S.costs || {}; } }
   if (S.admin) { const {data} = await sb.from('office_meetings').select('id,status,attendees,created_at').eq('status', 'running').order('id', {ascending: false}).limit(1); S.meet = data?.[0] && Date.now() - Date.parse(data[0].created_at) < 15 * 60e3 ? data[0] : null; }
   const staff = S.ov.staff || [];
   build(staff);
   const cost = Object.values(S.ov.stats || {}).reduce((t, x) => t + Number(x?.cost || 0), 0) + Object.entries(S.costs || {}).filter(([k]) => !['sales', 'ads'].includes(k)).reduce((t, [, x]) => t + Number(x?.cost || 0), 0);
   $('#hStaff').innerHTML = `👥 <b>${staff.filter(x => x.active && !x.planned).length}</b> شغّالين · ${staff.filter(x => x.planned).length} قيد التجهيز`;
   $('#hCost').innerHTML = `💵 كلفة الشهر <b>$${n2(cost)}</b>`;
-  if (S.sel && !['__new', '__meet', '__board'].includes(S.sel)) paintDrawer();
-  if (S.sel === '__board') paintBoard();
+  if (S.sel && !['__new', '__meet', '__board'].includes(S.sel) && drawerKey() !== S.dKey) await keepDrawer(paintDrawer);   // بيتحدّث بس إذا في إشي تغيّر
+  if (S.sel === '__board') await keepDrawer(paintBoard);
   if (meetSign) meetSign.element.innerHTML = S.meet ? '🔴 اجتماع شغّال هلأ' : '🗣 غرفة الاجتماعات';
+}
+
+/* التحديث التلقائي ما بيمسح اللي عم تكتبه ولا بيرجّع الصفحة لفوق */
+const drawerKey = () => { const id = S.sel; return JSON.stringify([id, (S.ov?.staff || []).find(x => x.id === id), S.ov?.stats?.[id], S.rw?.by?.[id], S.rw?.star, S.costs?.[id], S.meet?.id]); };
+async function keepDrawer(paint) {
+  const box = $('#drawer'); if (!box) return paint();
+  if (S.busy) return;   // عم يستنى رد (محادثة أو طلب): ما بنحدّث
+  const act = document.activeElement;
+  if (act && box.contains(act) && /^(INPUT|TEXTAREA|SELECT)$/.test(act.tagName)) return;   // عم تكتب هلأ: ما بنحدّث
+  const vals = {};
+  box.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => { if (el.type === 'file') return; vals[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+  const sc = [...box.querySelectorAll('*')].filter(el => el.scrollTop > 0).map(el => [el, el.id, el.scrollTop]);
+  const top = box.scrollTop;
+  await paint();
+  for (const [id, v] of Object.entries(vals)) { const el = document.getElementById(id); if (!el || !box.contains(el)) continue; if (el.type === 'checkbox') el.checked = v; else if (v !== '' && el.value !== v) el.value = v; }
+  box.scrollTop = top;
+  for (const [el, id, t] of sc) { const n = id ? document.getElementById(id) : (box.contains(el) ? el : null); if (n) n.scrollTop = t; }
 }
 
 /* ================= حالة كل موظف ================= */
@@ -329,6 +346,7 @@ const NEED = {
   call: ['بتأكد الطلبات وبتتابع العالق على الواتساب، بعد ما يزبط رقم الواتساب الجديد والقوالب.'],
 };
 function paintDrawer() {
+  S.dKey = drawerKey();
   const p = (S.ov?.staff || []).find(x => x.id === S.sel); if (!p) return closeDrawer();
   const st = S.ov.stats?.[p.id] || {}, s = stateOf(p);
   $('#dh').innerHTML = `<div class="av" style="background:${esc(p.color || '#64748b')}">${esc(p.emoji || '🙂')}</div>
@@ -365,7 +383,7 @@ function paintDrawer() {
     ${S.admin ? `<div class="row sec">${p.active ? `<button class="btn bad sm" id="tOff">⏸ إيقاف</button>` : `<button class="btn ok sm" id="tOn">▶ تشغيل</button>`}
       <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
-    ${S.admin && p.id === 'manager' ? managerBox() : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}
+    ${S.admin && p.id === 'manager' ? managerBox() : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}
     ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="max-height:340px;overflow:auto"><p class="m">…</p></div>
       <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1"><button class="btn pri sm" id="chatGo">ابعت</button></div></div>` : ''}
     <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
@@ -381,7 +399,7 @@ function paintDrawer() {
     $('#rm') && ($('#rm').onclick = async () => { if (!confirm(`تشيل ${p.name} من المكتب؟`)) return; try { await rpc('office_staff_remove', {sid: p.id}); closeDrawer(); toast('انشال، والمكتب صغر'); await refresh(); } catch (x) { toast(x.message, true); } });
   }
   bindReward(p);
-  if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); }
+  if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); if (p.active && ['design', 'video'].includes(p.id)) bindMake(p); }
   if (p.id === 'ads') paintAds();
 }
 const perfBar = (t, v, good) => v == null ? '' : `<div class="box"><div class="row" style="justify-content:space-between"><b>${t}</b><b>${v}%</b></div><div class="bar"><i style="width:${Math.min(100, v / good * 100)}%;background:${v >= good * 0.8 ? '#16a34a' : v >= good * 0.5 ? '#f59e0b' : '#ef4444'}"></i></div></div>`;
@@ -454,9 +472,11 @@ async function loadChat(p) {
   box.scrollTop = 1e6;
   const go = async () => {
     const t = $('#chatIn').value.trim(); if (!t) return;
-    $('#chatIn').value = ''; box.insertAdjacentHTML('beforeend', chatBub('owner', t, p) + `<p class="m" id="typing">${esc(p.name)} عم يكتب…</p>`); box.scrollTop = 1e6;
-    try { const r = await invoke({action: 'office_chat', sid: p.id, text: t}); $('#typing')?.remove(); box.insertAdjacentHTML('beforeend', chatBub('staff', r.reply, p)); box.scrollTop = 1e6; }
+    $('#chatIn').value = ''; box.insertAdjacentHTML('beforeend', chatBub('owner', t, p) + `<p class="m" id="typing">${esc(p.name)} ${p.id === 'ads' ? 'عم يسحب أرقام ميتا ويقرأها… (نص دقيقة تقريباً)' : 'عم يكتب…'}</p>`); box.scrollTop = 1e6;
+    S.busy = true;
+    try { const r = await invoke({action: 'office_chat', sid: p.id, text: t}); $('#typing')?.remove(); const b2 = $('#chatBox') || box; b2.insertAdjacentHTML('beforeend', chatBub('staff', r.reply, p)); b2.scrollTop = 1e6; if (r.tid) setTimeout(() => loadTasks(p.id), 1500); }
     catch (x) { $('#typing')?.remove(); toast(x.message, true); }
+    finally { S.busy = false; }
   };
   $('#chatGo').onclick = go; $('#chatIn').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
@@ -466,8 +486,11 @@ const chatBub = (who, text, p) => who === 'owner'
 async function loadTasks(sid) {
   const {data} = await sb.from('office_tasks').select('*').eq('sid', sid).order('id', {ascending: false}).limit(15);
   const box = $('#taskBox'); if (!box) return;
-  box.innerHTML = (data || []).map(taskCard).join('') || '<p class="m">ما في مهام لسا. اعطي مهمة لسامي وهو بيوزّعها.</p>';
+  const html = (data || []).map(taskCard).join('') || '<p class="m">ما في مهام لسا. اعطي مهمة لسامي وهو بيوزّعها.</p>';
+  if (box.dataset.h !== html) { const st = box.scrollTop; box.innerHTML = html; box.dataset.h = html; box.scrollTop = st; }   // ما بنرسم إذا ما تغيّر إشي (الفيديو اللي عم يشتغل ما بيوقف)
   pollVideos(data || []);
+  clearTimeout(S.tT);
+  if ((data || []).some(t => ['doing', 'todo'].includes(t.status))) S.tT = setTimeout(() => { if (S.sel === sid) loadTasks(sid); }, 8000);   // عم يشتغل: بنتابع لحد ما يخلص
 }
 function hrView(t) {
   let j = null; try { j = JSON.parse(t.result); } catch { return ''; }
@@ -485,20 +508,28 @@ function taskCard(t) {
   const who = byId(t.sid);
   return `<div class="box"><div class="row" style="justify-content:space-between"><b>${who ? esc(who.emoji || '') + ' ' : ''}${esc(t.title)}</b><span class="pill ${st[1]}">${st[0]}</span></div>
     ${hr || (t.result ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:6px">${esc(t.result)}</div>` : '')}${media}
+    ${S.admin && (t.media || []).length ? `<div class="row" style="margin-top:6px">${(t.media || []).slice(0, 1).map(m => m.type === 'video'
+      ? `<button class="btn sm" data-edit="video|video|${esc(m.url)}">✏️ فيديو جديد من لقطة منه (نور)</button>`
+      : `<button class="btn sm" data-edit="design|image|${esc(m.url)}">✏️ عدّل الصورة (سلمى)</button><button class="btn sm" data-edit="video|image|${esc(m.url)}">🎬 اعمل منها فيديو (نور)</button>`).join('')}</div>` : ''}
     ${t.ref_kind === 'report' ? `<button class="btn sm" data-goads="${t.ref_id}" style="margin-top:6px">📊 افتح التقرير</button>` : ''}
     ${t.needs_approval ? `<p style="margin:6px 0 0"><b>✋ بده موافقتك:</b> ${esc(t.needs_approval)}</p>` : ''}
     ${['review', 'approval'].includes(t.status) ? `<div class="row" style="margin-top:8px"><button class="btn ok sm" data-appr="${t.id}|1">${t.status === 'approval' ? '✅ موافق، نفّذ' : '✅ تمام'}</button><button class="btn bad sm" data-appr="${t.id}|0">✕ ارفض</button>${t.sid ? rateBtns(t.sid, 'task', t.id, 'مهمة «' + String(t.title).slice(0, 30).replace(/[|]/g, ' ') + '»') : ''}</div>` : ''}
+    ${S.admin && t.status === 'error' ? `<div class="row" style="margin-top:8px">${t.sid && !['manager', 'hr'].includes(t.sid) ? `<button class="btn sm pri" data-retry="${t.id}">🔁 جرّب كمان مرة</button>` : ''}<button class="btn sm" data-appr="${t.id}|0">✕ شيلها</button></div>` : ''}
     <small class="m">${ago(t.created_at)}${t.cost ? ` · $${n2(t.cost)}` : ''}</small></div>`;
 }
 let vPoll = null;
 function pollVideos(list) {
   const ids = list.filter(t => t.status === 'doing' && t.action?.dash === 'video').map(t => t.id);
   if (!ids.length || vPoll) return;
-  vPoll = setTimeout(async () => { vPoll = null; for (const tid of ids) { try { await invoke({action: 'office_task_poll', tid}); } catch { /* */ } } if (S.sel === '__board') paintBoard(); else if (S.sel) paintDrawer(); }, 15000);
+  vPoll = setTimeout(async () => { vPoll = null; for (const tid of ids) { try { await invoke({action: 'office_task_poll', tid}); } catch { /* */ } } if (S.sel === '__board') keepDrawer(paintBoard); else if (S.sel && !['__new', '__meet'].includes(S.sel)) keepDrawer(paintDrawer); }, 15000);
 }
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-appr]');
   if (a) { const [tid, ok] = a.dataset.appr.split('|'); a.disabled = true; try { await invoke({action: 'office_approve', tid: Number(tid), ok: ok === '1'}); toast(ok === '1' ? '✅ تم' : 'انرفضت'); await refresh(); if (S.sel === '__board') paintBoard(); else paintDrawer(); } catch (x) { toast(x.message, true); a.disabled = false; } return; }
+  const rt = e.target.closest('[data-retry]');
+  if (rt) { rt.disabled = true; try { await invoke({action: 'office_retry', tid: Number(rt.dataset.retry)}); toast('🔁 رجع يشتغل عليها'); setTimeout(() => { if (S.sel === '__board') paintBoard(); else if (S.sel) loadTasks(S.sel); }, 1200); } catch (x) { toast(x.message, true); rt.disabled = false; } return; }
+  const ed = e.target.closest('[data-edit]');
+  if (ed) { const [sid, type, ...u] = ed.dataset.edit.split('|'); const url = u.join('|'); S.make = type === 'video' ? {sid, video: url, remote: true} : {sid, img: url, preview: url, src: true}; select(sid); setTimeout(() => $('#mkBox')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 400); return; }
   const g = e.target.closest('[data-goads]');
   if (g) { select('ads'); setTimeout(() => openRep(Number(g.dataset.goads)), 600); }
 });
@@ -508,7 +539,7 @@ function managerBox() {
     <button class="btn pri sm" id="taskGo" style="margin-top:6px">ابعت المهمة</button><small class="m"> سامي بيقسّمها على الموظفين، وكل نتيجة بترجعلك للمراجعة.</small></div>`;
 }
 function hrBox() {
-  const staff = (S.ov?.staff || []).filter(p => p.id !== 'hr');
+  const staff = (S.ov?.staff || []).filter(p => !['hr', 'sales', 'design', 'video'].includes(p.id));   // سلمى ونور موديلات صور وفيديو، ولينا موديلها من إعدادات البوت
   return `<div class="sec box" style="border-color:#fbcfe8;background:#fdf2f8"><h3>👥 مقابلات: مين أحسن موديل؟</h3>
     <label class="fld">للوظيفة<select id="hrSid"><option value="">— وظيفة جديدة (اكتبها تحت) —</option>${staff.map(p => `<option value="${esc(p.id)}">${esc(p.emoji || '')} ${esc(p.name)}: ${esc(String(p.role).slice(0, 40))}</option>`).join('')}</select></label>
     <label class="fld">وصف الوظيفة (إذا جديدة)<input id="hrRole" placeholder="مثلاً: كاتب نصوص إعلانات بلهجة أردنية"></label>
@@ -530,24 +561,118 @@ function bindManagerHr(p) {
     $('#hrGo').disabled = false;
   };
 }
+/* ================= 🎨 سلمى ونور: اشتغل عليها مباشرة (رفع صورة/فيديو، منتج، أو تعديل نتيجة) ================= */
+let PRODS = null;
+async function loadProds() { if (PRODS) return PRODS; const {data} = await sb.from('bot_products').select('name,images').eq('available', true).order('sort').limit(60); PRODS = (data || []).filter(x => x.name); return PRODS; }
+function makeBox(p) {
+  const m = S.make?.sid === p.id ? S.make : (S.make = {sid: p.id});
+  const vid = p.id === 'video';
+  return `<div class="sec box" id="mkBox" style="border-color:#ddd6fe;background:#f5f3ff"><h3>🎨 اشتغل عليها مباشرة</h3>
+    <p class="m" style="margin:0 0 8px">${vid ? 'نور بتعمل فيديو بيبلش من صورة: صورة منتج، صورة بترفعها، أو لقطة من فيديو بترفعه.' : 'سلمى بتعمل صورة إعلان من صورة المنتج، أو بتعدّل صورة بترفعها (خلفية، إضاءة، شيل إشي، زيد إشي…).'}</p>
+    <label class="fld">المنتج (اختياري)<select id="mkProd"><option value="">— بدون / من الصورة اللي رفعتها —</option></select></label>
+    <label class="fld">أو ارفع ${vid ? 'صورة أو فيديو' : 'صورة (أو فيديو وخد منه لقطة)'}<input id="mkFile" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"></label>
+    <div id="mkSrc">${makeSrcHtml(m)}</div>
+    <label class="fld">شو بدك ${vid ? 'بالفيديو' : 'بالصورة'}؟<textarea id="mkTxt" placeholder="${vid ? 'مثلاً: الكاميرا بتلف حوالين الرول على طاولة خشب، إضاءة دافية، بعدين لقطة قريبة على الورق' : 'مثلاً: حط المنتج على طاولة مطبخ نظيفة بإضاءة الصبح، وخلّي الخلفية فاتحة'}"></textarea></label>
+    ${vid ? `<div class="row"><label class="fld" style="flex:1">المدة<select id="mkDur">${[3, 5, 8, 10, 12, 15].map(d => `<option value="${d}" ${d === 5 ? 'selected' : ''}>${d} ثواني</option>`).join('')}</select></label>
+      <label class="row" style="gap:6px;margin-top:18px"><input type="checkbox" id="mkAud"> 🎵 بصوت (موسيقى خلفية)</label></div>
+      <small class="m">تقريباً $0.05 للثانية (أكتر بالصوت). أطول من 5 ثواني بيطلع كذا لقطة.</small>` : '<small class="m">تقريباً $0.03 للصورة.</small>'}
+    <div class="row" style="margin-top:8px"><button class="btn pri sm" id="mkGo">${vid ? '🎬 اعمل الفيديو' : '🎨 اعمل الصورة'}</button></div>
+    <small class="m">النتيجة بتوصل لـ «📋 مهامه» تحت للمراجعة.</small></div>`;
+}
+function makeSrcHtml(m) {
+  if (m.busy) return `<p class="m">⏳ ${esc(m.busy)}</p>`;
+  if (m.video && !m.img) return `<div class="box"><video id="mkVid" src="${esc(m.video)}" ${m.remote ? 'crossorigin="anonymous"' : ''} controls playsinline muted style="width:100%;border-radius:10px;background:#000"></video>
+    <p class="m" style="margin:6px 0">وقّف الفيديو عند اللقطة اللي بدك تبلّش منها، وبعدين:</p><div class="row"><button class="btn sm pri" id="mkShot">📸 خد هاللقطة</button><button class="btn sm" id="mkClr">✕ شيله</button></div></div>`;
+  if (m.img) return `<div class="box"><img src="${esc(m.preview || m.img)}" style="width:100%;max-height:260px;object-fit:contain;border-radius:10px;background:#fff" alt="">
+    <div class="row" style="justify-content:space-between"><small class="m">${m.src ? 'نتيجة قديمة: رح نشتغل عليها' : m.shot ? 'لقطة من الفيديو' : 'الصورة اللي رفعتها'} ✓</small><button class="btn sm" id="mkClr">✕ شيلها</button></div></div>`;
+  return '';
+}
+const upName = ext => `upload/${today()}/${crypto.randomUUID()}.${ext}`;
+async function upBlob(blob, ext, type) {
+  const path = upName(ext);
+  const {error} = await sb.storage.from('office-media').upload(path, blob, {contentType: type, upsert: false});
+  if (error) throw new Error(/row-level|policy|security/i.test(error.message) ? 'الرفع ممنوع: شغّل ملف office_upload.sql بالـ SQL Editor' : /size|large/i.test(error.message) ? 'الملف كبير (الحد 50 ميغا)' : error.message);
+  return sb.storage.from('office-media').getPublicUrl(path).data.publicUrl;
+}
+// الصورة بتصغر لـ 2048 بكسل وبتتحوّل JPEG قبل الرفع (أسرع وأرخص، والموديلات بتقبلها)
+function toJpeg(source, w, h) {
+  const k = Math.min(1, 2048 / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.max(240, Math.round(w * k)); c.height = Math.max(240, Math.round(h * k));
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(source, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('ما قدرت أقرأ الصورة')), 'image/jpeg', 0.9));
+}
+function bindMake(p) {
+  const m = S.make;
+  const repaintSrc = () => { const el = $('#mkSrc'); if (el) { el.innerHTML = makeSrcHtml(m); bindSrc(); } const go = $('#mkGo'); if (go) go.disabled = !!m.busy; };
+  loadProds().then(ps => { const sel = $('#mkProd'); if (!sel) return; sel.insertAdjacentHTML('beforeend', ps.map(x => `<option ${m.product === x.name ? 'selected' : ''}>${esc(x.name)}</option>`).join('')); }).catch(() => {});
+  $('#mkProd').onchange = e => { m.product = e.target.value; const pr = (PRODS || []).find(x => x.name === m.product); if (pr?.images?.[0] && !m.img && !m.video) { m.preview = pr.images[0]; } };
+  $('#mkFile').onchange = async e => {
+    const f = e.target.files?.[0]; if (!f) return;
+    if (f.size > 50 * 1024 * 1024) { e.target.value = ''; return toast('الملف كبير. الحد 50 ميغا', true); }
+    Object.assign(m, {img: null, preview: null, video: null, remote: false, src: false, shot: false});
+    if (f.type.startsWith('video/')) { m.video = URL.createObjectURL(f); repaintSrc(); return; }
+    m.busy = 'عم يرفع الصورة…'; repaintSrc();
+    try {
+      const bmp = await createImageBitmap(f).catch(() => { throw new Error('ما قدرت أفتح الصورة. جرّب JPG أو PNG'); });
+      const blob = await toJpeg(bmp, bmp.width, bmp.height);
+      m.img = await upBlob(blob, 'jpg', 'image/jpeg'); m.preview = URL.createObjectURL(blob);
+    } catch (x) { toast(x.message, true); }
+    m.busy = null; e.target.value = ''; repaintSrc();
+  };
+  const bindSrc = () => {
+    $('#mkShot') && ($('#mkShot').onclick = async () => {
+      const v = $('#mkVid'); if (!v?.videoWidth) return toast('شغّل الفيديو شوي ووقّفه عند اللقطة', true);
+      v.pause(); m.busy = 'عم ياخد اللقطة ويرفعها…';
+      let blob; try { blob = await toJpeg(v, v.videoWidth, v.videoHeight); } catch { m.busy = null; repaintSrc(); return toast('ما قدرت آخد لقطة من هالفيديو', true); }
+      repaintSrc();
+      try { m.img = await upBlob(blob, 'jpg', 'image/jpeg'); m.preview = URL.createObjectURL(blob); m.shot = true; } catch (x) { toast(x.message, true); }
+      m.busy = null; repaintSrc();
+    });
+    $('#mkClr') && ($('#mkClr').onclick = () => { Object.assign(m, {img: null, preview: null, video: null, src: false, shot: false}); repaintSrc(); });
+  };
+  bindSrc();
+  $('#mkGo').onclick = async () => {
+    const text = $('#mkTxt').value.trim(), product = $('#mkProd').value;
+    if (m.busy) return toast('استنى يخلص الرفع', true);
+    if (m.video && !m.img) return toast('خد لقطة من الفيديو الأول (📸)', true);
+    if (!text && !m.img) return toast('اكتب شو بدك، أو ارفع صورة', true);
+    if (!m.img && !product && p.id === 'video') return toast('اختار منتج أو ارفع صورة: الفيديو لازم يبلّش من صورة', true);
+    const body = {action: 'office_make', sid: p.id, text, product, img: m.img || '', src: !!m.src};
+    if (p.id === 'video') { body.duration = Number($('#mkDur').value); body.audio = $('#mkAud').checked; }
+    $('#mkGo').disabled = true; S.busy = true;
+    try { await invoke(body); toast(p.id === 'video' ? '🎬 نور بلّشت، الفيديو بياخد دقايق' : '🎨 سلمى بلّشت، دقيقة تقريباً'); S.make = {sid: p.id}; $('#mkTxt').value = ''; }
+    catch (x) { toast(x.message, true); }
+    S.busy = false; S.dKey = null; await keepDrawer(paintDrawer); setTimeout(() => loadTasks(p.id), 1200);
+  };
+}
+
 // 📋 لوحة المهام: كل المهام اللي إجت من وليد وتوزيعها
 $('#bBoard').addEventListener('click', () => openBoard());
-async function openBoard() { S.sel = '__board'; stopTour(); $('#drawer').classList.add('open'); await paintBoard(); }
+async function openBoard() { S.sel = '__board'; stopTour(); $('#drawer').classList.add('open'); delete $('#db').dataset.board; await paintBoard(); }
 async function paintBoard() {
   if (S.sel !== '__board') return;
   const {data} = await sb.from('office_tasks').select('*').order('id', {ascending: false}).limit(80);
-  const all = data || [], parents = all.filter(t => !t.parent_id && t.sid !== 'hr'), kids = all.filter(t => t.parent_id), hr = all.filter(t => !t.parent_id && t.sid === 'hr');
+  const all = data || [], parents = all.filter(t => !t.parent_id && (!t.sid || t.sid === 'manager')), kids = all.filter(t => t.parent_id), hr = all.filter(t => !t.parent_id && t.sid === 'hr');
+  const direct = all.filter(t => !t.parent_id && t.sid && !['manager', 'hr'].includes(t.sid));
   const wait = all.filter(t => ['review', 'approval'].includes(t.status)).length;
   $('#dh').innerHTML = `<div class="av" style="background:#4f46e5">📋</div><div><h2>المهام</h2><small class="m">${wait ? `${wait} شغل بانتظار مراجعتك` : 'كل إشي ماشي'}</small></div><button class="btn sm x" id="dx">✕</button>`;
   $('#dx').onclick = closeDrawer;
-  $('#db').innerHTML = (S.admin ? managerBox() : '') + parents.map(t => {
+  const html = (S.admin ? managerBox() : '') + parents.map(t => {
     const ks = kids.filter(k => k.parent_id === t.id), st = TS[t.status] || [t.status, ''];
     return `<div class="sec"><div class="box" style="border-color:#c7d2fe"><div class="row" style="justify-content:space-between"><b>👑 ${esc(t.title)}</b><span class="pill ${st[1]}">${st[0]}</span></div>
       ${t.result ? `<p style="margin:6px 0 0">🧑‍💼 <b>سامي:</b> ${esc(t.result)}</p>` : ''}<small class="m">${ago(t.created_at)}</small></div>${ks.map(taskCard).join('')}</div>`;
-  }).join('') + (hr.length ? `<div class="sec"><h3>👥 مقابلات ريم</h3>${hr.map(taskCard).join('')}</div>` : '') + (!parents.length && !hr.length ? '<p class="m sec">لسا ما في مهام. اكتب مهمة فوق.</p>' : '');
+  }).join('') + (direct.length ? `<div class="sec"><h3>🎨 شغل مباشر (من المحادثة أو الرفع)</h3>${direct.map(taskCard).join('')}</div>` : '') + (hr.length ? `<div class="sec"><h3>👥 مقابلات ريم</h3>${hr.map(taskCard).join('')}</div>` : '') + (!parents.length && !hr.length && !direct.length ? '<p class="m sec">لسا ما في مهام. اكتب مهمة فوق.</p>' : '');
+  const db = $('#db');
+  if (db.dataset.board === html) { pollVideos(all); return schedBoard(all); }   // ما تغيّر إشي: ما بنرسم (الفيديو ما بيوقف)
+  const tv = $('#taskIn')?.value || '';
+  db.innerHTML = html; db.dataset.board = html; if (tv && $('#taskIn')) $('#taskIn').value = tv;
   if (S.admin) bindManagerHr({id: 'manager'});
   pollVideos(all);
-  if (all.some(t => ['doing', 'todo'].includes(t.status))) { clearTimeout(S.bT); S.bT = setTimeout(() => { if (S.sel === '__board') paintBoard(); }, 6000); }
+  schedBoard(all);
+}
+function schedBoard(all) {
+  clearTimeout(S.bT);
+  if (all.some(t => ['doing', 'todo'].includes(t.status))) S.bT = setTimeout(() => { if (S.sel === '__board') keepDrawer(paintBoard); }, 6000);
 }
 
 /* ================= 🗣 غرفة الاجتماعات ================= */
