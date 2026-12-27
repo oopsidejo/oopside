@@ -383,7 +383,7 @@ function paintDrawer() {
     ${S.admin ? `<div class="row sec">${p.active ? `<button class="btn bad sm" id="tOff">⏸ إيقاف</button>` : `<button class="btn ok sm" id="tOn">▶ تشغيل</button>`}
       <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
-    ${S.admin && p.id === 'manager' ? managerBox() : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
+    ${S.admin && p.id === 'manager' ? managerBox() + '<div id="waBox"></div>' : ''}${S.admin && p.id === 'hr' ? hrBox() : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
     ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="max-height:340px;overflow:auto"><p class="m">…</p></div>
       <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1"><button class="btn pri sm" id="chatGo">ابعت</button></div></div>` : ''}
     <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
@@ -399,6 +399,7 @@ function paintDrawer() {
     $('#rm') && ($('#rm').onclick = async () => { if (!confirm(`تشيل ${p.name} من المكتب؟`)) return; try { await rpc('office_staff_remove', {sid: p.id}); closeDrawer(); toast('انشال، والمكتب صغر'); await refresh(); } catch (x) { toast(x.message, true); } });
   }
   bindReward(p);
+  if (S.admin && p.id === 'manager') loadWaBox();
   if (S.admin) { loadChat(p); loadTasks(p.id); bindManagerHr(p); if (p.active && ['design', 'video'].includes(p.id)) bindMake(p); if (!['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned) bindRun(p); }
   if (p.id === 'ads') paintAds();
 }
@@ -527,7 +528,7 @@ function pollVideos(list) {
 }
 document.addEventListener('click', async e => {
   const a = e.target.closest('[data-appr]');
-  if (a) { const [tid, ok] = a.dataset.appr.split('|'); a.disabled = true; try { const r = await invoke({action: 'office_approve', tid: Number(tid), ok: ok === '1'}); toast(r?.hired ? `👋 أهلاً ${r.hired.name}! انضاف مكتب جديد` : ok === '1' ? '✅ تم' : 'انرفضت'); await refresh(); if (r?.hired) { select(r.hired.id); return; } if (S.sel === '__board') paintBoard(); else { S.dKey = null; paintDrawer(); } } catch (x) { toast(x.message, true); a.disabled = false; } return; }
+  if (a) { const [tid, ok] = a.dataset.appr.split('|'); a.disabled = true; try { const r = await invoke({action: 'office_approve', tid: Number(tid), ok: ok === '1'}); toast(r?.hired ? `👋 أهلاً ${r.hired.name}! انضاف مكتب جديد` : r?.exec ? '✅ ' + r.exec : ok === '1' ? '✅ تم' : 'انرفضت'); await refresh(); if (r?.hired) { select(r.hired.id); return; } if (S.sel === '__board') paintBoard(); else { S.dKey = null; paintDrawer(); } } catch (x) { toast(x.message, true); a.disabled = false; } return; }
   const hn = e.target.closest('[data-hirenew]');
   if (hn) {
     const name = prompt('شو اسم الموظف الجديد؟ (فاضي = اسم من عندي)', ''); if (name === null) return;
@@ -572,6 +573,24 @@ function bindManagerHr(p) {
     $('#hrGo').disabled = false;
   };
 }
+/* ================= 📱 سامي على الواتساب + حدود مازن على الإعلانات ================= */
+async function loadWaBox() {
+  const el = $('#waBox'); if (!el) return;
+  let c; try { c = await rpc('office_wa_cfg'); } catch (x) { el.innerHTML = `<div class="sec box"><h3>📱 الواتساب</h3><p class="m">${/function|exist/i.test(x.message) ? 'شغّل ملف office_wa.sql بالـ SQL Editor.' : esc(x.message)}</p></div>`; return; }
+  el.innerHTML = `<div class="sec box" style="border-color:#bbf7d0;background:#f0fdf4"><h3>📱 سامي على الواتساب</h3>
+    <p style="margin:0 0 6px">${c.group ? '✅ جروب «' + esc(c.name) + '» مربوط' : `⏳ لسا ما لقيت جروب «${esc(c.name)}». اعمله على الواتساب وضيف رقم البرنامج عليه، وبيترابط لحاله خلال دقيقة.`}
+    · البرنامج على كمبيوتر المكتب: ${c.bridge ? '🟢 شغّال' : '🔴 مش شغّال'}</p>
+    <label class="fld">أرقامك (سامي ما بيرد على غيرها)<input id="waPh" value="${esc(c.phones || '')}"></label>
+    <label class="row" style="gap:6px"><input type="checkbox" id="waNt" ${c.notify ? 'checked' : ''}> 🔔 ابعتلي كل النتايج والتقارير والموافقات على الجروب</label>
+    <h3 style="margin-top:10px">⚙️ حدود مازن على الإعلانات</h3>
+    <p class="m" style="margin:0 0 6px">مازن بيجهّز بس، وما بيتنفّذ إشي إلا بموافقتك. والحدود هاي بتنفحص وقت التنفيذ كمان.</p>
+    <div class="row"><label class="fld" style="flex:1">أقصى زيادة ميزانية بالمرة %<input id="waCap" type="number" min="0" max="100" value="${esc(c.cap_pct ?? 30)}"></label>
+    <label class="fld" style="flex:1">أقصى ميزانية يومية (فاضي = بدون)<input id="waMax" type="number" min="0" step="1" value="${c.max_daily ?? ''}"></label></div>
+    <div class="row"><button class="btn pri sm" id="waSave">حفظ</button>${c.group ? '<button class="btn sm" id="waReset">ربط جروب تاني</button>' : ''}</div></div>`;
+  $('#waSave').onclick = async () => { try { await rpc('office_wa_cfg', {p: {phones: $('#waPh').value, notify: $('#waNt').checked, cap_pct: Number($('#waCap').value || 30), max_daily: $('#waMax').value}}); toast('انحفظ'); loadWaBox(); } catch (x) { toast(x.message, true); } };
+  $('#waReset') && ($('#waReset').onclick = async () => { if (!confirm('أفك الربط مع الجروب الحالي؟ البرنامج بيدوّر على الجروب بالاسم من جديد.')) return; try { await rpc('office_wa_cfg', {p: {reset: true}}); loadWaBox(); } catch (x) { toast(x.message, true); } });
+}
+
 /* ================= 📝 مهمة مباشرة + تقرير يومي (يزن وأي موظف جديد) ================= */
 function runBox(p) {
   return `<div class="sec box" style="border-color:#bae6fd;background:#f0f9ff"><h3>📝 اعطي ${esc(p.name)} مهمة مباشرة</h3>
