@@ -586,8 +586,14 @@ async function loadWaBox() {
     <p class="m" style="margin:0 0 6px">مازن بيجهّز بس، وما بيتنفّذ إشي إلا بموافقتك. والحدود هاي بتنفحص وقت التنفيذ كمان.</p>
     <div class="row"><label class="fld" style="flex:1">أقصى زيادة ميزانية بالمرة %<input id="waCap" type="number" min="0" max="100" value="${esc(c.cap_pct ?? 30)}"></label>
     <label class="fld" style="flex:1">أقصى ميزانية يومية (فاضي = بدون)<input id="waMax" type="number" min="0" step="1" value="${c.max_daily ?? ''}"></label></div>
-    <div class="row"><button class="btn pri sm" id="waSave">حفظ</button>${c.group ? '<button class="btn sm" id="waReset">ربط جروب تاني</button>' : ''}</div></div>`;
+    <div class="row"><button class="btn pri sm" id="waSave">حفظ</button>${c.group ? '<button class="btn sm" id="waReset">ربط جروب تاني</button>' : ''}<button class="btn sm" id="waPerm">🔑 افحص صلاحيات الحسابات</button></div><div id="permOut"></div></div>`;
   $('#waSave').onclick = async () => { try { await rpc('office_wa_cfg', {p: {phones: $('#waPh').value, notify: $('#waNt').checked, cap_pct: Number($('#waCap').value || 30), max_daily: $('#waMax').value}}); toast('انحفظ'); loadWaBox(); } catch (x) { toast(x.message, true); } };
+  $('#waPerm').onclick = async () => {
+    const o = $('#permOut'); o.innerHTML = '<p class="m">⏳ عم يفحص…</p>';
+    try { const r = await invoke({action: 'office_ads_perms'});
+      o.innerHTML = `<div class="box" style="margin-top:8px">${(r.accounts || []).map(a => `<div>${a.err ? '⚠️' : a.edit ? '✅' : '🔒'} <b>${esc(a.name)}</b> — ${a.err ? esc(a.err) : a.edit ? 'مازن بيقدر ينفّذ التعديلات (بعد موافقتك)' : 'قراءة بس: عيّن oopside بصلاحية «إدارة الحملات» على هالحساب'}</div>`).join('') || 'ما في حسابات مربوطة'}</div>`;
+    } catch (x) { o.innerHTML = `<p class="m">${esc(x.message)}</p>`; }
+  };
   $('#waReset') && ($('#waReset').onclick = async () => { if (!confirm('أفك الربط مع الجروب الحالي؟ البرنامج بيدوّر على الجروب بالاسم من جديد.')) return; try { await rpc('office_wa_cfg', {p: {reset: true}}); loadWaBox(); } catch (x) { toast(x.message, true); } });
 }
 
