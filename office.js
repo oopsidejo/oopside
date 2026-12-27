@@ -767,12 +767,14 @@ function paintMeet() {
   } else startMPoll(running.id);
 }
 const byId = id => (S.ov?.staff || []).find(p => p.id === id);
+// الموديل أحياناً بيرجّع القائمة نص بدل قائمة: بنقبل الاثنين
+const arr = v => Array.isArray(v) ? v : v == null || v === '' ? [] : typeof v === 'string' ? (() => { try { const j = JSON.parse(v); if (Array.isArray(j)) return j; } catch { /* */ } return v.split(/\n+|(?:^|\s)[•\-]\s+/).map(x => x.trim()).filter(Boolean); })() : [v];
 function meetView(m) {
   const bub = x => { const p = x.sid === 'owner' ? {emoji: '👑', color: '#b45309', name: 'وليد'} : byId(x.sid) || {emoji: '🙂', color: '#64748b', name: x.name};
     return `<div class="bub ${x.sid === 'owner' ? 'owner' : ''}"><div class="av2" style="background:${esc(p.color)}">${esc(p.emoji || '')}</div><div class="tx"><b>${esc(x.name)}</b>${esc(x.text)}${x.sid !== 'owner' && m.status === 'done' ? `<div style="margin-top:4px">${rateBtns(x.sid, 'meeting', m.id, 'بالاجتماع')}</div>` : ''}</div></div>`; };
-  const s = m.summary || {};
+  const s0 = m.summary || {}, s = {decisions: arr(s0.decisions), tasks: arr(s0.tasks).filter(t => t && typeof t === 'object'), approvals: arr(s0.approvals)};
   return `<div class="box"><h3>${m.status === 'running' ? '<span class="dot run"></span> الاجتماع شغّال' : 'الاجتماع'} <small class="m">${ago(m.created_at)}</small></h3>
-    ${(m.messages || []).map(bub).join('') || `<div class="bub owner"><div class="av2" style="background:#b45309">👑</div><div class="tx"><b>وليد</b>${esc(m.topic || '🎙 …')}</div></div>`}
+    ${arr(m.messages).filter(x => x && typeof x === 'object').map(bub).join('') || `<div class="bub owner"><div class="av2" style="background:#b45309">👑</div><div class="tx"><b>وليد</b>${esc(m.topic || '🎙 …')}</div></div>`}
     ${m.status === 'running' ? `<p class="m"><span class="dot run"></span> ${esc(m.progress || '…')}</p>` : ''}
     ${m.status === 'error' ? `<p style="color:var(--bad)">ما زبط: ${esc(m.error || '')}</p>` : ''}
     ${s.decisions?.length ? `<div class="box"><h3>✅ القرارات</h3><ul>${s.decisions.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
@@ -894,10 +896,10 @@ function paintReport() {
     <div class="kpis"><div class="kpi"><b>$${n2(t.spend)}</b><span>الصرف</span></div><div class="kpi"><b>${t.orders ?? '—'}</b><span>طلبات</span></div>
       <div class="kpi"><b>${t.cpa != null ? n2(t.cpa) + ' د' : '—'}</b><span>كلفة الطلب</span></div><div class="kpi"><b style="color:${(t.profit ?? 0) >= 0 ? 'var(--good)' : 'var(--bad)'}">${n2(t.profit)} د</b><span>الربح الحقيقي</span></div></div></div>
     ${s.overview ? `<div class="box"><h3>📋 شو صار</h3>${esc(s.overview)}</div>` : ''}
-    ${s.today?.length ? `<div class="box"><h3>✅ اعمل هلأ</h3><ul>${s.today.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${arr(s.today).length ? `<div class="box"><h3>✅ اعمل هلأ</h3><ul>${arr(s.today).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     ${s.budget ? `<div class="box"><h3>💸 وين راحت المصاري</h3>${esc(s.budget)}</div>` : ''}
-    ${s.campaigns?.length ? `<div class="box"><h3>📁 الحملات</h3><ul>${s.campaigns.map(c => `<li><b>${esc(c.name)}:</b> ${esc(c.note)}</li>`).join('')}</ul></div>` : ''}
-    ${s.lessons?.length ? `<div class="box"><h3>🧠 الدروس</h3><ul>${s.lessons.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    ${arr(s.campaigns).filter(c => c && typeof c === 'object').length ? `<div class="box"><h3>📁 الحملات</h3><ul>${arr(s.campaigns).filter(c => c && typeof c === 'object').map(c => `<li><b>${esc(c.name)}:</b> ${esc(c.note)}</li>`).join('')}</ul></div>` : ''}
+    ${arr(s.lessons).length ? `<div class="box"><h3>🧠 الدروس</h3><ul>${arr(s.lessons).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
     <h3 class="sec">الإعلانات (${ads.length})</h3>
     <div class="row" style="margin-bottom:8px">${Object.keys(V).map(k => cnt(k) ? `<button class="btn sm ${S.vf === k ? 'on' : ''}" data-vf="${k}">${V[k]} (${cnt(k)})</button>` : '').join('')}</div>
     <div class="ads">${list.map(adCard).join('')}</div>`;
@@ -912,9 +914,9 @@ function adCard(a) {
       <div class="mt"><span>صرف <b>$${n2(m.spend)}</b>${trend(m.spend, p?.spend)}</span><span>CTR <b>${n2(m.ctr)}%</b>${trend(m.ctr, p?.ctr)}</span><span>CPM <b>$${n2(m.cpm)}</b>${trend(m.cpm, p?.cpm, true)}</span>
         <span>تكرار <b>${n2(m.freq)}</b></span><span>رسائل <b>${m.msgs ?? '—'}</b></span>${m.hook != null ? `<span>hook <b>${n2(m.hook)}%</b></span>` : ''}
         <span>طلبات <b>${a.orders ?? 0}</b></span><span>الربح <b style="color:${(a.profit ?? 0) >= 0 ? 'var(--good)' : 'var(--bad)'}">${n2(a.profit)} د</b></span></div>
-      ${a.why?.length ? `<ul>${a.why.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${arr(a.why).length ? `<ul>${arr(a.why).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       ${a.creative ? `<div style="font-size:13.5px"><b>🎨</b> ${esc(a.creative)}</div>` : ''}
-      ${a.fixes?.length ? `<ul>${a.fixes.map(x => `<li>🔧 ${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${arr(a.fixes).length ? `<ul>${arr(a.fixes).map(x => `<li>🔧 ${esc(x)}</li>`).join('')}</ul>` : ''}
       <div style="margin-top:4px">${rateBtns('ads', 'report', S.rep?.id || '', 'تقييمه لإعلان «' + String(a.name || '').slice(0, 40).replace(/[|]/g, ' ') + '»')}</div></div></div>`;
 }
 boot();
