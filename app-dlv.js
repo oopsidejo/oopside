@@ -702,6 +702,51 @@ async function printStatement2(st) {
   showPrint(a, bar, `${title} #${st.id}`);
 }
 
+/* ================= 📤 إرسال الكشف عالواتساب اللي على الكمبيوتر ================= */
+// بيعمل الكشف PDF، وبيفتح نافذة المشاركة (بتختار الواتساب وبعدين المحادثة).
+// إذا الجهاز ما بيدعم المشاركة: بينزّل الملف وبيفتح الواتساب تختار المحادثة، وبتسحب الملف عليها.
+function stSummary(st) {
+  const n = (st.parcel_ids || []).length, k = st.kind;
+  const t = {driver: 'كشف تحصيل مندوب', merchant: 'كشف دفع تاجر', returns: 'كشف رواجع', send: 'كشف إرسال طرود', recv: 'كشف استلام رواجع', pacc: 'كشف حساب مع شركة التوصيل'}[k] || 'كشف';
+  const lines = [`📄 ${t} #${st.id}`, `${partyName(st).replace(/^[^\p{L}]+/u, '')}`, `${fmtDT(st.created_at)} · ${n} طرد`, `التحصيل: ${jd(st.total_cod)}`];
+  if (k === 'driver') lines.push(`العمولة: ${jd(st.total_commission)}`, `المطلوب تسليمه: ${jd(st.net)}`);
+  else if (k !== 'recv' && k !== 'returns') lines.push(`الرسوم: ${jd(st.total_fees)}`, `الصافي: ${jd(st.net)}`);
+  if (st.note) lines.push(`ملاحظة: ${st.note}`);
+  return [t, lines.join('\n')];
+}
+async function stShareWa(st) {
+  const [title, text] = stSummary(st);
+  toast('⏳ بجهّز الكشف…');
+  await printStatement(st);
+  const el = $('#dlPrint .ps'); if (!el) return toast('ما قدرت أجهّز الكشف', true);
+  let blob = null;
+  try {
+    await loadScript('https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js');
+    await loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+    const sh = el.style.boxShadow; el.style.boxShadow = 'none';
+    const cv = await htmlToImage.toCanvas(el, {pixelRatio: 2, backgroundColor: '#ffffff'});
+    el.style.boxShadow = sh;
+    const pdf = new window.jspdf.jsPDF({unit: 'mm', format: 'a4'});
+    const m = 8, w = 210 - 2 * m, pxmm = cv.width / w, pagePx = Math.floor((297 - 2 * m) * pxmm);
+    for (let y = 0, i = 0; y < cv.height; y += pagePx, i++) {
+      const c = document.createElement('canvas'); c.width = cv.width; c.height = Math.min(pagePx, cv.height - y);
+      c.getContext('2d').drawImage(cv, 0, y, c.width, c.height, 0, 0, c.width, c.height);
+      if (i) pdf.addPage();
+      pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', m, m, w, c.height / pxmm);
+    }
+    blob = pdf.output('blob');
+  } catch (e) { return toast('ما قدرت أعمل الملف: ' + (e.message || e), true); }
+  const name = `${title} ${st.id}.pdf`, file = new File([blob], name, {type: 'application/pdf'});
+  if (navigator.canShare && navigator.canShare({files: [file]})) {
+    try { await navigator.share({files: [file], title: name, text}); return toast('✅ انبعت'); }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  try { await navigator.clipboard.writeText(text); } catch {}
+  window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  toast('📥 نزل الملف. اختار المحادثة بالواتساب واسحب الملف عليها (الملخص منسوخ كمان)');
+}
+
 /* ================= تصدير Excel لشركات ثانية ================= */
 const FIELDS = {number: 'رقم الطرد', ref_no: 'رقم طلب التاجر', merchant_name: 'اسم التاجر', merchant_phone: 'هاتف التاجر', receiver_name: 'اسم المستلم',
   receiver_phone: 'موبايل المستلم', receiver_phone2: 'موبايل ثاني', city: 'المدينة', area: 'المنطقة', city_area: 'المدينة - المنطقة', address: 'العنوان',
@@ -853,7 +898,7 @@ function stTable(list) {
   return table([{h: '#', f: s => s.id}, {h: 'النوع', f: s => KINDS[s.kind]}, {h: 'الجهة', f: s => esc(partyName(s))},
     {h: 'طرود', f: s => (s.parcel_ids || []).length}, {h: 'التحصيل', f: s => jd(s.total_cod)}, {h: 'رسوم / عمولة', f: s => jd(s.kind === 'driver' ? s.total_commission : s.total_fees)},
     {h: 'الصافي', f: s => `<b>${jd(s.net)}</b>`}, {h: 'التاريخ', f: s => fmtDT(s.created_at)},
-    {h: '', f: s => `<button class="btn sm" data-act="dlStPrint" data-id="${s.id}">🖨 طباعة</button>${isAdmin() ? ` <button class="btn sm ghost" data-act="dlDelSt" data-id="${s.id}">حذف</button>` : ''}`}], list, 'ما في كشوفات لسا');
+    {h: '', f: s => `<button class="btn sm" data-act="dlStPrint" data-id="${s.id}">🖨 طباعة</button> <button class="btn sm" data-act="dlStWa" data-id="${s.id}" title="بيجهّز الكشف PDF وبيفتح الواتساب اللي على الكمبيوتر، وإنت بتختار لمين">📤 واتساب</button>${isAdmin() ? ` <button class="btn sm ghost" data-act="dlDelSt" data-id="${s.id}">حذف</button>` : ''}`}], list, 'ما في كشوفات لسا');
 }
 
 /* ================= شاشة المندوب (موبايل) ================= */
@@ -1085,6 +1130,7 @@ Object.assign(A, {
     }, 'حفظ');
   },
   dlStPrint: async id => { const [st] = await db.q('dlv_statements', {eq: {id}}); if (st) printStatement(st); },
+  dlStWa: async id => { const [st] = await db.q('dlv_statements', {eq: {id}}); if (st) await stShareWa(st); },
   dlDelSt: async (id, b) => { if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'متأكد؟ الطرود بترجع معلّقة'; return; } await db.rpc('dlv_delete_statement', {p_id: N(id)}); toast('انحذف الكشف'); rer(); },
   dlDrvTab: k => { drvTab = k; rer(); },
   dlDrvAct: async (id, b) => {
@@ -1234,7 +1280,7 @@ Object.assign(A, {
   }
 });
 // أزرار عامة لازم تشتغل للتاجر والمندوب كمان (الحماية من قاعدة البيانات)
-['dlNew', 'dlEdit', 'dlInfo', 'dlPrint', 'dlPrintSel', 'dlExport', 'dlDrvAct', 'dlDrvTab', 'dlStPrint'].forEach(a => delete ACT_SEC[a]);
+['dlNew', 'dlEdit', 'dlInfo', 'dlPrint', 'dlPrintSel', 'dlExport', 'dlDrvAct', 'dlDrvTab', 'dlStPrint', 'dlStWa'].forEach(a => delete ACT_SEC[a]);
 
 /* ================= محطة الباركود ================= */
 function scanStation() {
