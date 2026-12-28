@@ -828,6 +828,7 @@ const K2 = ['send', 'recv', 'pacc'];
 const pName = id => byId(D().partners, id)?.name || '—';
 const partyName = s => K2.includes(s.kind) ? (s.party_type === 'none' ? '🏠 بدون شركة/مندوب' : s.party_type === 'driver' ? '🛵 ' + dName(s.party_id) : '🚚 ' + pName(s.party_id)) : s.kind === 'driver' ? dName(s.party_id) : mName(s.party_id);
 const pfee = p => p.partner_id ? (p.status === 'delivered' ? N(p.partner_fee ?? byId(D().partners, p.partner_id)?.fee) : p.status === 'rejected' ? N(byId(D().partners, p.partner_id)?.rejected_fee) : 0) : N(p.driver_commission);
+const sendDay = p => new Date(p.out_at || p.printed_at || p.created_at).toLocaleDateString('en-CA', {timeZone: 'Asia/Amman'});
 const sendFee = p => p.partner_id ? N(p.partner_fee ?? byId(D().partners, p.partner_id)?.fee) : N(p.driver_commission);
 async function stmt2View(edit) {
   const k = SF.tab, ext = [...D().partners.filter(x => x.active).map(x => ['p:' + x.id, '🚚 ' + x.name]), ...(k === 'pacc' ? [] : D().drivers.filter(x => x.active).map(x => ['d:' + x.id, '🛵 ' + x.name]))];
@@ -840,7 +841,18 @@ async function stmt2View(edit) {
     const ch = list.filter(p => SF.picked.has(p.id)), del = ch.filter(p => p.status === 'delivered');
     const cod = k === 'pacc' ? del.reduce((a, p) => a + N(p.collected_amount ?? p.cod_amount), 0) : ch.reduce((a, p) => a + N(p.cod_amount), 0);
     const fees = ch.reduce((a, p) => a + (k === 'pacc' ? pfee(p) : k === 'send' ? sendFee(p) : 0), 0);
-    pend = `<p class="note">${k === 'send' ? 'الطرود اللي طلعت معهم ولسا ما انعملها كشف إرسال. اطبعه ووقّعه مع المندوب أو الشركة لما يستلموا.' : k === 'recv' ? 'المرفوض والملغي اللي رجع منهم. الطرود «⛔ مرفوض استلامه» مش هون: بتضل معلّقة لحد ما تتفقوا.' : 'المسلّم والمرفوض اللي لسا ما تحاسبنا عليه معهم: التحصيل ناقص أجرتهم = المطلوب منهم إلنا.'}</p>` +
+    let byDay = '';
+    if (k === 'send' && type === 'partner' && list.length) {
+      const g = {};
+      for (const p of list) { const d = sendDay(p); (g[d] ??= []).push(p); }
+      const days = Object.keys(g).sort().reverse();
+      byDay = `<div class="card" style="margin:8px 0"><div class="row"><h3 style="margin:0">📅 حسب اليوم</h3><span class="sp"></span>${edit && days.length > 1 ? `<button class="btn sm pri" data-act="dlMkStDays" data-id="${days.join(',')}">إنشاء كشف لكل يوم (${days.length})</button>` : ''}</div>
+        <small class="m">كل يوم بكشف لحاله بالطرود اللي طلعت للشركة فيه. وكل ليلة الساعة 11:55 النظام بيعمل كشف اليوم لحاله.</small>
+        ${table([{h: 'اليوم', f: d => `<b>${d.split('-').reverse().join('/')}</b>`}, {h: 'طرود', f: d => g[d].length}, {h: 'التحصيل', f: d => jd(g[d].reduce((a, p) => a + N(p.cod_amount), 0))},
+          {h: 'أجرتهم', f: d => jd(g[d].reduce((a, p) => a + sendFee(p), 0))}, {h: 'الصافي', f: d => `<b>${jd(g[d].reduce((a, p) => a + N(p.cod_amount) - sendFee(p), 0))}</b>`},
+          {h: '', f: d => edit ? `<button class="btn sm" data-act="dlMkStDays" data-id="${d}">إنشاء كشف هاليوم</button>` : ''}], days, '')}</div>`;
+    }
+    pend = byDay + `<p class="note">${k === 'send' ? 'الطرود اللي طلعت معهم ولسا ما انعملها كشف إرسال. اطبعه ووقّعه مع المندوب أو الشركة لما يستلموا.' : k === 'recv' ? 'المرفوض والملغي اللي رجع منهم. الطرود «⛔ مرفوض استلامه» مش هون: بتضل معلّقة لحد ما تتفقوا.' : 'المسلّم والمرفوض اللي لسا ما تحاسبنا عليه معهم: التحصيل ناقص أجرتهم = المطلوب منهم إلنا.'}</p>` +
       table([{h: `<input type="checkbox" data-dchg="stAll" ${ch.length === list.length && list.length ? 'checked' : ''} aria-label="الكل">`, f: p => `<input type="checkbox" data-dchg="stPick" value="${p.id}" ${SF.picked.has(p.id) ? 'checked' : ''}>`},
         {h: 'رقم الطرد', f: p => p.number + (p.partner_ref ? `<br><small class="m">${esc(p.partner_ref)}</small>` : '')}, {h: 'المستلم', f: p => esc(p.receiver_name)}, {h: 'المنطقة', f: p => esc(zName(p.zone_id))},
         {h: 'الحالة', f: p => sp(p.status)}, {h: 'التحصيل', f: p => jd(k === 'pacc' ? (p.status === 'delivered' ? (p.collected_amount ?? p.cod_amount) : 0) : p.cod_amount)},
@@ -1105,6 +1117,14 @@ Object.assign(A, {
     const ids = [...(SF.picked || [])]; if (!ids.length) return;
     const st = await db.rpc('dlv_make_statement', {p_kind: SF.tab, p_party: N(SF.party), p_ids: ids, p_note: $('#dlStNote')?.value || null});
     toast('انعمل الكشف #' + st.id); SF.picked = null; await rer(); printStatement(st);
+  },
+  dlMkStDays: async days => {
+    const [ty, id] = (SF.party || '').split(':'); if (ty !== 'p') return;
+    const list = String(days).split(',').filter(Boolean);
+    if (list.length > 1 && !confirm(`ينعمل ${list.length} كشف، كل يوم لحاله؟`)) return;
+    const r = await db.rpc('dlv_send_by_day', {p_partner: N(id), p_days: list});
+    const ids = r?.ids || []; toast(ids.length ? `انعمل ${ids.length} كشف ✅` : 'ما في طرود لهالأيام'); SF.picked = null; await rer();
+    if (ids.length === 1) { const [st] = await db.q('dlv_statements', {eq: {id: ids[0]}}); if (st) printStatement(st); }
   },
   dlMkSt2: async () => {
     const ids = [...(SF.picked || [])]; if (!ids.length || !SF.party) return;
