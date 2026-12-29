@@ -698,7 +698,7 @@ async function vAds() {
       ${CS.map((c, i) => [c, i]).filter(([c]) => adsStF(c) && (!S.adsD || c.d === S.adsD)).map(([c, i]) => `<tr${c.status && c.status !== 'ACTIVE' ? ' style="opacity:.6"' : ''}><td><b>${esc(c.name)}</b>${c.fresh ? ' <small class="pill good">جديد</small>' : ''}
           <details style="margin-top:2px"><summary class="m" style="cursor:pointer;font-size:12px">${c.n_ads} إعلان${c.mixed ? ' · ⚠️ فيها أكثر من منتج' : ''}</summary>
           ${c.ads.map(a => `<div style="font-size:12px;padding:3px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span>${({ACTIVE: '🟢', PAUSED: '⏸', ADSET_PAUSED: '⏸', CAMPAIGN_PAUSED: '⏸'})[a.status] || '•'}</span> ${esc(a.name || a.ad_id)} <small class="m">· ${usd(a.spend)} · ${a.orders} طلب${a.product ? ' · ' + esc(a.product) : ''}${a.status === 'CAMPAIGN_PAUSED' ? ' · الحملة موقفة' : a.status === 'ADSET_PAUSED' ? ' · المجموعة موقفة' : ''}</small>
-            ${a.status === 'ACTIVE' ? `<button class="btn sm" data-act="adToggle" data-id="${esc(a.ad_id)}" data-on="0" data-name="${esc(a.name || a.ad_id)}" data-lvl="الإعلان">⏸ وقّف</button>` : a.status === 'PAUSED' ? `<button class="btn sm" data-act="adToggle" data-id="${esc(a.ad_id)}" data-on="1" data-name="${esc(a.name || a.ad_id)}" data-lvl="الإعلان">▶ شغّل</button>` : ''}</div>`).join('')}</details></td>
+            <button class="btn sm" data-act="adConvs" data-id="${esc(a.ad_id)}" data-name="${esc(a.name || a.ad_id)}" title="شو حكوا الزباين اللي إجوا من هالإعلان">💬</button>${a.status === 'ACTIVE' ? `<button class="btn sm" data-act="adToggle" data-id="${esc(a.ad_id)}" data-on="0" data-name="${esc(a.name || a.ad_id)}" data-lvl="الإعلان">⏸ وقّف</button>` : a.status === 'PAUSED' ? `<button class="btn sm" data-act="adToggle" data-id="${esc(a.ad_id)}" data-on="1" data-name="${esc(a.name || a.ad_id)}" data-lvl="الإعلان">▶ شغّل</button>` : ''}</div>`).join('')}</details></td>
         <td><select data-cmap="${i}" style="width:auto;margin:0;max-width:170px">${prodOpts(c.product_id)}</select>${c.mapped ? '' : ' <small class="m" title="البوت عرفه من نص الإعلانات">🤖</small>'}</td>
         <td><small>${({ACTIVE: '🟢 شغّالة', PAUSED: '⏸ إعلاناتها موقفة', ADSET_PAUSED: '⏸ المجموعة موقفة', CAMPAIGN_PAUSED: '⏸ موقفة', PENDING_REVIEW: '⏳ بالمراجعة', IN_PROCESS: '⏳ بالمعالجة', WITH_ISSUES: '⚠️ فيها مشكلة', DISAPPROVED: '⛔ مرفوضة', PREAPPROVED: '⏳ موافقة مبدئية'})[c.status] || esc(c.status || '—')}</small>
           ${c.campaign_id ? (c.ads.every(a => a.status === 'CAMPAIGN_PAUSED') ? `<br><button class="btn sm ok" style="margin-top:4px" data-act="adToggle" data-id="${esc(c.campaign_id)}" data-on="1" data-name="${esc(c.name)}" data-lvl="الحملة">▶ شغّل الحملة</button>`
@@ -1011,6 +1011,13 @@ async function extSave(f, id) {
   S.extC = cid; toast('انحفظ'); render(true);
 }
 Object.assign(A, {
+  adConvs: async (id, el) => {
+    const {data, error} = await sb.from('v_conversations').select('id,customer,channel,page_name,last_in,last_text,order_id,status').eq('ad_id', id).order('last_in', {ascending: false, nullsFirst: false}).limit(60);
+    if (error) throw error;
+    const n = (data || []).length, o = (data || []).filter(x => x.order_id).length;
+    modal('💬 محادثات إعلان «' + (el?.dataset?.name || id) + '»', `<p class="m" style="margin-top:0">${n} محادثة · ${o} منها صار فيها طلب (${n ? Math.round(o / n * 100) : 0}%)</p>
+      <div class="list">${(data || []).map(x => `<div class="item" data-act="openConv" data-id="${x.id}" style="cursor:pointer"><div class="c1"><b>${esc(x.customer || 'زبون')}</b> <small class="m">${esc(x.channel || '')} · ${esc(x.page_name || '')}</small> ${x.order_id ? pill('🛒 طلب', 'good') : ''}<br><small>${esc(String(x.last_text || '').slice(0, 120))}</small></div><small class="m">${ago(x.last_in)}</small></div>`).join('') || '<div class="empty">ما في محادثات من هالإعلان</div>'}</div>`, null);
+  },
   extPick: id => { S.extC = N(id); S.extSub = 'orders'; render(); },
   extSub: id => { S.extSub = id; render(); },
   extNew: async () => { if (!S.wa?.groups) S.wa = (await sb.from('bot_wa').select('*').eq('id', 1).maybeSingle()).data || {}; modal('عميل خارجي جديد', extForm(), f => extSave(f, null)); },
