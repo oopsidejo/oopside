@@ -975,7 +975,7 @@ async function vExt() {
       <p class="m" style="margin-bottom:0">التكلفة الحقيقية عليك (إلك إنت بس): $${N(b.cost_usd).toFixed(3)} ≈ ${(N(b.cost_usd) * rate).toFixed(3)} د.أ · متوسط الرد ${N(b.replies) ? (N(b.cost_usd) / N(b.replies) * rate).toFixed(4) : 0} د.أ · ربحك ${(N(b.bill_jd) - N(b.cost_usd) * rate).toFixed(3)} د.أ</p></div>
       <div class="card" style="margin-top:10px;overflow:auto"><table class="tbl"><tr><th>اليوم</th><th>الردود</th><th>المطلوب</th><th>التكلفة الحقيقية</th></tr>${(b.days || []).map(d => `<tr><td>${d.day}</td><td>${d.replies}</td><td>${(d.replies * N(b.price_per_reply)).toFixed(3)} د.أ</td><td>$${N(d.cost_usd).toFixed(3)}</td></tr>`).join('') || '<tr><td colspan="4" class="m">ما في ردود بهالفترة</td></tr>'}</table></div>`;
   } else {
-    body = `<div class="card"><p style="margin-top:0"><b>${esc(c.name)}</b> · المتجر: ${esc(c.store_name || '—')} · واتساب: ${esc(c.wa_number || '—')} · التوصيل: ${N(c.delivery_fee) ? jd(c.delivery_fee) : 'مجاني'} · سعر الرد: ${N(c.price_per_reply)} د.أ</p>
+    body = `<div class="card"><p style="margin-top:0"><b>${esc(c.name)}</b> · المتجر: ${esc(c.store_name || '—')} · واتساب: ${esc(c.wa_number || '—')}${c.wa_group_name ? ' · جروب المتابعة: ' + esc(c.wa_group_name) : ''} · التوصيل: ${N(c.delivery_fee) ? jd(c.delivery_fee) : 'مجاني'} · سعر الرد: ${N(c.price_per_reply)} د.أ</p>
       <p class="m">الصفحات: ${(pages || []).map(p => esc(p.page_id)).join('، ') || '—'} · مفتاح شركة التوصيل: ${hasKey ? '✅ محطوط' : '❌ مش محطوط'}</p>
       <div class="row"><button class="btn pri" data-act="extEdit">تعديل الإعدادات</button><button class="btn" data-act="extKey">🔑 مفتاح شركة التوصيل</button>${hasKey ? '<button class="btn" data-act="extTest">🩺 فحص الاتصال</button>' : ''}${c.wa_number ? '<button class="btn" data-act="extWaTest">📲 تجربة واتساب</button>' : ''}</div></div>`;
   }
@@ -986,6 +986,7 @@ const extForm = (c = {}) => `<div class="grid2"><label>اسم العميل<input
   <label>واتساب العميل (للتحويلات والطلبات)<input name="wa_number" dir="ltr" placeholder="07XXXXXXXX" value="${esc(c.wa_number || '')}"></label><label>أجرة التوصيل على الزبون (0 = مجاني)<input name="delivery_fee" type="number" step="0.01" value="${N(c.delivery_fee)}"></label>
   <label>سعر الرد اللي بتحاسبه عليه (دينار)<input name="price_per_reply" type="number" step="0.0001" value="${N(c.price_per_reply)}"></label><label>صفحات العميل (أرقام الصفحات، بفاصلة)<input name="pages" dir="ltr" value="${esc(c._pages || '')}"></label>
   <label>اسم المرسل عند شركة التوصيل<input name="sender_name" value="${esc(c.sender_name || '')}"></label><label>رقم المرسل<input name="sender_phone" dir="ltr" value="${esc(c.sender_phone || '')}"></label></div>
+  <label>جروب المتابعة على الواتساب (الطلبات الجديدة ومشاكل الإرسال بتروح عليه بدل رقم العميل)<select name="wa_group_id"><option value="">بدون جروب (على رقم العميل)</option>${(S.wa?.groups || []).map(g => `<option value="${esc(g.id)}" ${g.id === c.wa_group_id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
   <label>تعليمات البوت لهالعميل (الدفع، المعاينة، الأسلوب، أي قانون خاص)<textarea name="persona" rows="7">${esc(c.persona || '')}</textarea></label>
   <label class="switch"><input type="checkbox" name="bot_on" ${c.bot_on !== false ? 'checked' : ''}> البوت شغّال على صفحاته</label>
   <label class="switch"><input type="checkbox" name="auto_push" ${c.auto_push !== false ? 'checked' : ''}> الطلب بينبعت لشركة التوصيل أول ما يتثبّت</label>
@@ -993,7 +994,7 @@ const extForm = (c = {}) => `<div class="grid2"><label>اسم العميل<input
   <label class="switch"><input type="checkbox" name="active" ${c.active !== false ? 'checked' : ''}> العميل فعّال</label>`;
 async function extSave(f, id) {
   const row = {name: val(f, 'name'), store_name: val(f, 'store_name'), wa_number: val(f, 'wa_number') || null, delivery_fee: N(val(f, 'delivery_fee')), price_per_reply: N(val(f, 'price_per_reply')),
-    sender_name: val(f, 'sender_name') || null, sender_phone: val(f, 'sender_phone') || null, persona: val(f, 'persona'), bot_on: val(f, 'bot_on'), auto_push: val(f, 'auto_push'), active: val(f, 'active'), ...(f.elements.mix_offers ? {mix_offers: val(f, 'mix_offers')} : {})};
+    sender_name: val(f, 'sender_name') || null, sender_phone: val(f, 'sender_phone') || null, persona: val(f, 'persona'), bot_on: val(f, 'bot_on'), auto_push: val(f, 'auto_push'), active: val(f, 'active'), ...(f.elements.mix_offers ? {mix_offers: val(f, 'mix_offers')} : {}), ...(f.elements.wa_group_id ? {wa_group_id: val(f, 'wa_group_id') || null, wa_group_name: (S.wa?.groups || []).find(g => g.id === val(f, 'wa_group_id'))?.name || null} : {})};
   const pages = val(f, 'pages').split(/[,،\s]+/).map(x => x.replace(/\D/g, '')).filter(x => x.length >= 5);
   let cid = id;
   if (id) { const {error} = await sb.from('ext_clients').update(row).eq('id', id); if (error) throw error; }
@@ -1012,8 +1013,9 @@ async function extSave(f, id) {
 Object.assign(A, {
   extPick: id => { S.extC = N(id); S.extSub = 'orders'; render(); },
   extSub: id => { S.extSub = id; render(); },
-  extNew: () => modal('عميل خارجي جديد', extForm(), f => extSave(f, null)),
+  extNew: async () => { if (!S.wa?.groups) S.wa = (await sb.from('bot_wa').select('*').eq('id', 1).maybeSingle()).data || {}; modal('عميل خارجي جديد', extForm(), f => extSave(f, null)); },
   extEdit: async () => {
+    if (!S.wa?.groups) S.wa = (await sb.from('bot_wa').select('*').eq('id', 1).maybeSingle()).data || {};
     const c = S.extList.find(x => x.id === S.extC); const {data: pg} = await sb.from('ext_pages').select('page_id').eq('client_id', c.id);
     modal('إعدادات ' + c.name, extForm({...c, _pages: (pg || []).map(p => p.page_id).join(', ')}), f => extSave(f, c.id));
   },
