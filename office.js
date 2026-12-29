@@ -31,7 +31,7 @@ async function boot() {
   try { S.me = await rpc('bot_me'); } catch { S.me = null; }
   S.admin = S.me?.perm === 'edit';
   if (!(S.admin || (S.me?.roles || []).includes('ads'))) { $('#noperm').hidden = false; return; }
-  $('#hud').hidden = false; $('#hint').hidden = false; $('#bAdd').hidden = !S.admin; $('#bMeet').hidden = !S.admin; $('#bBoard').hidden = !S.admin; $('#bLaunch').hidden = !S.admin; $('#bToday').hidden = !S.admin; if (S.admin) autoToday();
+  $('#hud').hidden = false; $('#hint').hidden = false; $('#bAdd').hidden = !S.admin; $('#bMeet').hidden = !S.admin; $('#bBoard').hidden = !S.admin; $('#bLaunch').hidden = !S.admin; $('#bToday').hidden = !S.admin; $('#bMic').hidden = !S.admin; $('#bArr').hidden = !S.admin; if (S.admin) autoToday();
   initScene();
   await refresh();
   setInterval(() => { if (!document.hidden) refresh(); }, 20000);
@@ -147,8 +147,25 @@ function initScene() {
   addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); labels.setSize(innerWidth, innerHeight); });
   // الكبس على موظف
   const ray = new THREE.Raycaster(), mv = new THREE.Vector2(); let down = null;
-  renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+  // ✋ ترتيب المكاتب: بتسحب المكتب على الأرض، ومكانه بينحفظ
+  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitP = new THREE.Vector3(); let drag = null;
+  renderer.domElement.addEventListener('pointerdown', e => {
+    down = [e.clientX, e.clientY];
+    if (!S.arrange) return;
+    mv.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mv, camera);
+    const hit = ray.intersectObjects(desksG.children, true)[0];
+    let o = hit?.object; while (o && !o.userData.sid) o = o.parent;
+    if (o && o.parent === desksG && ray.ray.intersectPlane(plane, hitP)) { drag = {g: o, off: o.position.clone().sub(hitP)}; controls.enabled = false; renderer.domElement.setPointerCapture(e.pointerId); }
+  });
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (!drag) return;
+    mv.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mv, camera);
+    if (ray.ray.intersectPlane(plane, hitP)) { const np = hitP.clone().add(drag.off); drag.g.position.set(Math.round(np.x * 4) / 4, 0, Math.round(np.z * 4) / 4); }
+  });
   renderer.domElement.addEventListener('pointerup', e => {
+    if (drag) { const sid = drag.g.userData.sid, sv = deskSaved(); sv[sid] = [drag.g.position.x, drag.g.position.z]; try { localStorage.setItem('office_desks', JSON.stringify(sv)); } catch {}
+      if (avatars[sid]) avatars[sid].deskPos = drag.g.position.clone(); drag = null; controls.enabled = true; return; }
+    if (S.arrange) return;
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
     mv.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mv, camera);
     const hit = ray.intersectObjects(pickables, true)[0];
@@ -240,7 +257,8 @@ function buildRoom(staff) {
   const fixed = {manager: new THREE.Vector3(-totalW / 2 + 6.5, 0, backZ + 6.6), hr: new THREE.Vector3(((-totalW / 2 + 11) + (totalW / 2 - 12)) / 2, 0, backZ + 1.2)};   // المدير قدام مكتب وليد، والـ HR بين مكتب وليد والاجتماعات
   for (const p of staff) {
     const z = p.zone || 'open';
-    const pos = z === 'open' ? L.pos[p.id] : (fixed[z] || L.pos[p.id] || new THREE.Vector3(0, 0, 0));
+    const sv = deskSaved()[p.id];
+    const pos = sv ? new THREE.Vector3(sv[0], 0, sv[1]) : z === 'open' ? L.pos[p.id] : (fixed[z] || L.pos[p.id] || new THREE.Vector3(0, 0, 0));
     if (!pos) continue;
     addDesk(p, pos, z !== 'open');
   }
@@ -385,7 +403,7 @@ function paintDrawer() {
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
     ${S.admin && p.id === 'manager' ? managerBox() + '<div id="waBox"></div>' : ''}${S.admin && p.id === 'hr' ? hrBox() + '<div id="humBox"></div>' : ''}${S.admin && !p.planned ? dutyBox(p) + learnBox(p) : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !p.planned && !['manager', 'hr', 'sales', 'ops'].includes(p.id) ? `<div class="sec box"><label class="row" style="gap:8px"><input type="checkbox" id="autoT" ${p.auto ? 'checked' : ''}> <b>🤖 ${esc(p.name)} بيشتغل لحاله</b></label><small class="m">نتايجه بتخلص لحالها بدون ما تراجعها. اللي بيطلع برّا (إعلان، رسالة، فلوس، مخزون) بيضل يستنى موافقتك دايماً. شغّلها لما تشوف إنه تعلّم منيح.</small></div>` : ''}${S.admin && p.skill === 'warehouse' ? '<div id="whBox"></div>' : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
     ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="max-height:340px;overflow:auto"><p class="m">…</p></div>
-      <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1"><button class="btn pri sm" id="chatGo">ابعت</button></div></div>` : ''}
+      <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1">${p.id === 'ads' ? `<label class="btn sm" title="ارفع فيديوهات أو صور للإعلان (لحد 50 ميغا للملف)">📎<input id="chatFile" type="file" multiple accept="video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp" style="display:none"></label>` : ''}<button class="btn pri sm" id="chatGo">ابعت</button></div><div id="chatUp" class="m"></div></div>` : ''}
     <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
     ${S.admin ? `<div class="sec"><h3>📋 مهامه</h3><div id="taskBox"><p class="m">…</p></div></div>` : ''}${rewardBox(p)}`;
   if (S.admin) {
@@ -480,6 +498,23 @@ async function loadChat(p) {
     finally { S.busy = false; }
   };
   $('#chatGo').onclick = go; $('#chatIn').onkeydown = e => { if (e.key === 'Enter') go(); };
+  // 📎 مازن: الملفات بترتفع، وروابطها بتنزاد عالرسالة (هو بيرفعها على حساب الإعلانات)
+  const cf = $('#chatFile');
+  if (cf) cf.onchange = async e => {
+    const fs = [...(e.target.files || [])]; e.target.value = ''; if (!fs.length) return;
+    const st = $('#chatUp'); let n = 0;
+    for (const f of fs) {
+      const vid = /^video\//.test(f.type);
+      if (f.size > 50 * 1024 * 1024) { toast(`«${f.name}» أكبر من 50 ميغا`, true); continue; }
+      st.textContent = `⏳ عم يرفع ${++n}/${fs.length}: ${f.name}…`;
+      try {
+        const url = await upBlob(f, (f.name.split('.').pop() || (vid ? 'mp4' : 'jpg')).toLowerCase(), f.type);
+        const cnt = ($('#chatIn').value.match(/📎/g) || []).length + 1;
+        $('#chatIn').value = ($('#chatIn').value ? $('#chatIn').value + ' ' : '') + `📎 ${vid ? 'فيديو' : 'صورة'} ${cnt}: ${url}`;
+      } catch (x) { toast(x.message, true); }
+    }
+    st.textContent = '✅ انرفعوا. اكتب شو بدك (المنتج، النص، الميزانية، الصفحة) وابعت.';
+  };
 }
 const chatBub = (who, text, p) => who === 'owner'
   ? `<div class="bub owner"><div class="av2" style="background:#b45309">👑</div><div class="tx"><b>وليد</b>${esc(text)}</div></div>`
@@ -891,6 +926,48 @@ function schedBoard(all) {
 
 /* ================= 🗣 غرفة الاجتماعات ================= */
 $('#bMeet').addEventListener('click', () => openMeet());
+function deskSaved() { try { return JSON.parse(localStorage.getItem('office_desks') || '{}') || {}; } catch { return {}; } }
+$('#bArr').addEventListener('click', () => {
+  S.arrange = !S.arrange; $('#bArr').classList.toggle('on', S.arrange);
+  $('#bArr').textContent = S.arrange ? '✅ خلصت ترتيب' : '✋ رتّب المكاتب';
+  toast(S.arrange ? 'اسحب أي مكتب وحطه وين ما بدك. لما تخلص اكبس «خلصت ترتيب».' : 'انحفظ ترتيب المكاتب');
+});
+// 💬 فقاعة كلام فوق الموظف (أو فوق مكتب وليد)
+function say(sid, text, me = false) {
+  const a = sid && avatars[sid]; const host = a ? a.g : null;
+  const d = document.createElement('div'); d.className = 'say' + (me ? ' me' : ''); d.textContent = String(text).replace(/\*\*/g, '').slice(0, 260) + (String(text).length > 260 ? '…' : '');
+  const o = new CSS2DObject(d);
+  if (host) { o.position.set(0, 3.2, 0.9); host.add(o); } else { o.position.set(0, 4, 0); scene.add(o); }
+  setTimeout(() => { o.element.remove(); o.parent?.remove(o); }, Math.min(16000, 5000 + String(text).length * 60));
+}
+// 🎙 احكي بالمكتب: بتسجّل، الكلام بيتحوّل نص، وبيروح للموظف اللي ذكرت اسمه (أو للمدير)
+let micRec = null;
+$('#bMic').addEventListener('click', async () => {
+  const b = $('#bMic');
+  if (micRec) { micRec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm'].find(t => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+    const mr = new MediaRecorder(stream, type ? {mimeType: type} : {}), chunks = []; let sec = 0;
+    const tm = setInterval(() => { sec++; b.textContent = `⏹ وقّف (${sec} ث)`; if (sec >= 55) mr.stop(); }, 1000);
+    mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+    mr.onstop = async () => {
+      clearInterval(tm); stream.getTracks().forEach(t => t.stop()); micRec = null; b.classList.remove('rec'); b.textContent = '⏳ عم يسمعك…';
+      try {
+        const blob = new Blob(chunks, {type: mr.mimeType || 'audio/webm'});
+        const audio = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob); });
+        S.busy = true;
+        const r = await invoke({action: 'office_voice', audio});
+        say(null, '👑 ' + r.text, true);
+        for (const x of r.replies || []) { say(x.sid, x.reply); }
+        if (S.sel && (r.replies || []).some(x => x.sid === S.sel)) { const p = (S.ov?.staff || []).find(q => q.id === S.sel); if (p) loadChat(p); }
+        toast(`🎙 «${r.text.slice(0, 80)}» ← ${(r.replies || []).map(x => x.name).join('، ') || 'ما حدا'}`);
+      } catch (x) { toast(x.message, true); }
+      finally { S.busy = false; b.textContent = '🎙 احكي'; }
+    };
+    mr.start(); micRec = mr; b.classList.add('rec'); b.textContent = '⏹ وقّف (0 ث)';
+  } catch (x) { toast('ما قدرت أفتح المايك: ' + x.message, true); }
+});
 async function loadMeets() { const {data} = await sb.from('office_meetings').select('*').order('id', {ascending: false}).limit(15); S.meets = data || []; }
 async function openMeet(id) {
   if (!S.admin) return toast('الاجتماعات للمدير بس', true);
