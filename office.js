@@ -402,6 +402,7 @@ function paintDrawer() {
       <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
     ${S.admin && p.id === 'manager' ? managerBox() + '<div id="waBox"></div>' : ''}${S.admin && p.id === 'hr' ? hrBox() + '<div id="humBox"></div>' : ''}${S.admin && !p.planned ? dutyBox(p) + learnBox(p) : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !p.planned && !['manager', 'hr', 'sales', 'ops'].includes(p.id) ? `<div class="sec box"><label class="row" style="gap:8px"><input type="checkbox" id="autoT" ${p.auto ? 'checked' : ''}> <b>🤖 ${esc(p.name)} بيشتغل لحاله</b></label><small class="m">نتايجه بتخلص لحالها بدون ما تراجعها. اللي بيطلع برّا (إعلان، رسالة، فلوس، مخزون) بيضل يستنى موافقتك دايماً. شغّلها لما تشوف إنه تعلّم منيح.</small></div>` : ''}${S.admin && p.skill === 'warehouse' ? '<div id="whBox"></div>' : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
+    ${S.admin && p.id === 'ads' ? `<div class="sec"><h3>✋ بستنى موافقتك</h3><div id="apprBox"><p class="m">…</p></div></div>` : ''}
     ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="height:${(()=>{try{return Number(localStorage.getItem('office_chat_h'))||480}catch{return 480}})()}px;min-height:200px;overflow:auto;resize:vertical"><p class="m">…</p></div>
       <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1">${p.id === 'ads' ? `<label class="btn sm" title="ارفع فيديوهات أو صور للإعلان (لحد 50 ميغا للملف)">📎<input id="chatFile" type="file" multiple accept="video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp" style="display:none"></label>` : ''}<button class="btn pri sm" id="chatGo">ابعت</button></div><div id="chatUp" class="m"></div></div>` : ''}
     <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
@@ -556,8 +557,10 @@ const chatBub = (who, text, p) => who === 'owner'
   ? `<div class="bub owner"><div class="av2" style="background:#b45309">👑</div><div class="tx"><b>وليد</b>${esc(text)}</div></div>`
   : `<div class="bub${String(text).includes('<<T>>') ? ' wide' : ''}"><div class="av2" style="background:${esc(p.color || '#64748b')}">${esc(p.emoji || '')}</div><div class="tx"><b>${esc(p.name)}</b>${staffTxt(text)}</div></div>`;
 async function loadTasks(sid) {
-  const {data} = await sb.from('office_tasks').select('*').eq('sid', sid).order('id', {ascending: false}).limit(15);
+  const {data: all0} = await sb.from('office_tasks').select('*').eq('sid', sid).order('id', {ascending: false}).limit(15);
   const box = $('#taskBox'); if (!box) return;
+  if (sid === 'ads') await loadAppr();
+  const data = sid === 'ads' ? (all0 || []).filter(t => !(t.status === 'approval' && t.action?.type === 'ads')) : all0;   // موافقات الإعلانات بالجدول فوق
   const html = (data || []).map(taskCard).join('') || '<p class="m">ما في مهام لسا. اعطي مهمة لسامي وهو بيوزّعها.</p>';
   if (box.dataset.h !== html) { const st = box.scrollTop; box.innerHTML = html; box.dataset.h = html; box.scrollTop = st; }   // ما بنرسم إذا ما تغيّر إشي (الفيديو اللي عم يشتغل ما بيوقف)
   pollVideos(data || []);
@@ -576,6 +579,23 @@ function hrView(t) {
       : S.admin && t.action?.type !== 'hire' && t.status !== 'approval' && t.status !== 'rejected' ? `<button class="btn sm pri" data-hirenew="${t.id}">➕ وظّفه بمكتب جديد على ${esc(j.pick)}</button>` : ''}</div>`;
 }
 // بطاقة المهمة: مين، شو، شو المطلوب منك، الخلاصة، والتفاصيل لما تفتحها
+/* ✋ موافقات مازن: جدول، كل سطر إله ✅/✕ لحاله */
+async function loadAppr() {
+  const box = $('#apprBox'); if (!box) return;
+  const {data} = await sb.from('office_tasks').select('id,title,result,action,created_at').eq('sid', 'ads').eq('status', 'approval').order('id', {ascending: false}).limit(40);
+  const L = (data || []).filter(t => t.action?.type === 'ads');
+  if (!L.length) { box.innerHTML = '<p class="m">ما في إشي بستنى موافقتك ✅</p>'; return; }
+  const OP = {pause: '⏸ وقّف', activate: '▶ شغّل', budget: '💰 ميزانية', new_ad: '🆕 إعلان جديد'}, LV = {ad: 'إعلان', adset: 'مجموعة', campaign: 'حملة'};
+  const ago = d => { const m = Math.round((Date.now() - Date.parse(d)) / 60000); return m < 60 ? m + ' د' : Math.round(m / 60) + ' س'; };
+  const why = t => t.action.why || String(t.result || '').split('\n').find(l => l.startsWith('ليش:'))?.replace('ليش:', '').trim() || '—';
+  const n = v => v == null ? '—' : v;
+  box.innerHTML = `<div class="ktbl"><div style="overflow:auto"><table><thead><tr><th>#</th><th>شو</th><th>على</th><th>صرف $</th><th>رسائل</th><th>طلبات</th><th>ربح د</th><th>ليش</th><th>من</th><th></th></tr></thead><tbody>${L.map(t => { const a = t.action, sn = a.snap || {};
+    return `<tr><td>${t.id}</td><td><b>${esc(OP[a.op] || a.op)}</b>${a.op === 'budget' ? ' → ' + esc(String(a.value)) : ''}</td><td style="white-space:normal;min-width:140px">${esc(LV[a.level] || '')} «${esc(a.name || a.id)}»${sn.campaign && sn.campaign !== a.name ? `<br><small class="m">${esc(sn.campaign)}</small>` : ''}</td>
+      <td style="text-align:center">${n(sn.spend)}</td><td style="text-align:center">${n(sn.msgs)}</td><td style="text-align:center">${n(sn.orders)}</td><td style="text-align:center;${sn.profit < 0 ? 'color:#b91c1c;font-weight:600' : ''}">${n(sn.profit)}</td>
+      <td style="white-space:normal;min-width:180px">${esc(why(t))}</td><td><small class="m">${ago(t.created_at)}</small></td>
+      <td style="white-space:nowrap"><button class="btn ok sm" data-appr="${t.id}|1" title="وافق ونفّذ">✅</button> <button class="btn bad sm" data-appr="${t.id}|0" title="ارفض">✕</button></td></tr>`; }).join('')}</tbody></table></div>
+    <small class="m">الأرقام وقت ما انعمل الاقتراح. «✅» بينفّذ على ميتا هلأ، «✕» بيشيله.</small></div>`;
+}
 function taskCard(t) {
   const st = TS[t.status] || [t.status, ''];
   const isHr = String(t.result || '').startsWith('{"hr"');
