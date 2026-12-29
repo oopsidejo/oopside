@@ -976,7 +976,7 @@ async function vExt() {
   } else {
     body = `<div class="card"><p style="margin-top:0"><b>${esc(c.name)}</b> · المتجر: ${esc(c.store_name || '—')} · واتساب: ${esc(c.wa_number || '—')} · التوصيل: ${N(c.delivery_fee) ? jd(c.delivery_fee) : 'مجاني'} · سعر الرد: ${N(c.price_per_reply)} د.أ</p>
       <p class="m">الصفحات: ${(pages || []).map(p => esc(p.page_id)).join('، ') || '—'} · مفتاح شركة التوصيل: ${hasKey ? '✅ محطوط' : '❌ مش محطوط'}</p>
-      <div class="row"><button class="btn pri" data-act="extEdit">تعديل الإعدادات</button><button class="btn" data-act="extKey">🔑 مفتاح شركة التوصيل</button>${hasKey ? '<button class="btn" data-act="extTest">🩺 فحص الاتصال</button>' : ''}</div></div>`;
+      <div class="row"><button class="btn pri" data-act="extEdit">تعديل الإعدادات</button><button class="btn" data-act="extKey">🔑 مفتاح شركة التوصيل</button>${hasKey ? '<button class="btn" data-act="extTest">🩺 فحص الاتصال</button>' : ''}${c.wa_number ? '<button class="btn" data-act="extWaTest">📲 تجربة واتساب</button>' : ''}</div></div>`;
   }
   return head + (warn.length ? `<div class="card err" style="margin-bottom:10px"><small>${warn.map(esc).join('<br>')}</small></div>` : '') +
     `<div class="chips">${subs.map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-act="extSub" data-id="${k}">${t}</button>`).join('')}</div>` + body;
@@ -988,10 +988,11 @@ const extForm = (c = {}) => `<div class="grid2"><label>اسم العميل<input
   <label>تعليمات البوت لهالعميل (الدفع، المعاينة، الأسلوب، أي قانون خاص)<textarea name="persona" rows="7">${esc(c.persona || '')}</textarea></label>
   <label class="switch"><input type="checkbox" name="bot_on" ${c.bot_on !== false ? 'checked' : ''}> البوت شغّال على صفحاته</label>
   <label class="switch"><input type="checkbox" name="auto_push" ${c.auto_push !== false ? 'checked' : ''}> الطلب بينبعت لشركة التوصيل أول ما يتثبّت</label>
+  <label class="switch"><input type="checkbox" name="mix_offers" ${c.mix_offers ? 'checked' : ''}> العروض بتمشي مخلوطة (منتجات بنفس السعر والعرض بتنحسب مع بعض)</label>
   <label class="switch"><input type="checkbox" name="active" ${c.active !== false ? 'checked' : ''}> العميل فعّال</label>`;
 async function extSave(f, id) {
   const row = {name: val(f, 'name'), store_name: val(f, 'store_name'), wa_number: val(f, 'wa_number') || null, delivery_fee: N(val(f, 'delivery_fee')), price_per_reply: N(val(f, 'price_per_reply')),
-    sender_name: val(f, 'sender_name') || null, sender_phone: val(f, 'sender_phone') || null, persona: val(f, 'persona'), bot_on: val(f, 'bot_on'), auto_push: val(f, 'auto_push'), active: val(f, 'active')};
+    sender_name: val(f, 'sender_name') || null, sender_phone: val(f, 'sender_phone') || null, persona: val(f, 'persona'), bot_on: val(f, 'bot_on'), auto_push: val(f, 'auto_push'), active: val(f, 'active'), ...(f.elements.mix_offers ? {mix_offers: val(f, 'mix_offers')} : {})};
   const pages = val(f, 'pages').split(/[,،\s]+/).map(x => x.replace(/\D/g, '')).filter(x => x.length >= 5);
   let cid = id;
   if (id) { const {error} = await sb.from('ext_clients').update(row).eq('id', id); if (error) throw error; }
@@ -1017,6 +1018,7 @@ Object.assign(A, {
   },
   extKey: () => modal('🔑 مفتاح شركة التوصيل (Logestechs)', `<p class="m" style="margin-top:0">مفتاح الـ API تبع حساب العميل عند شركة التوصيل. بينحفظ بالسيرفر بس، وما حدا بيقدر يشوفه بعد الحفظ (ولا إنت).</p><input name="k" type="password" dir="ltr" required autocomplete="off">`,
     async f => { await rpc('ext_set_key', {cid: S.extC, k: val(f, 'k')}); toast('انحفظ المفتاح'); render(true); }),
+  extWaTest: async () => { await fn({action: 'ext_wa_test', client_id: S.extC}); toast('📲 انحطت الرسالة بالدور، بتوصل خلال ثواني إذا برنامج الواتساب شغّال'); },
   extTest: async () => { const r = await fn({action: 'ext_test', client_id: S.extC}); toast(`✅ الاتصال شغّال: ${r.cities} مدينة عندهم`); },
   extPush: async id => { const r = await fn({action: 'ext_push', order_id: N(id)}); r.ok ? toast('✅ انبعت' + (r.ref ? ' — رقمهم ' + r.ref : '')) : toast(r.error, true); render(true); },
   extCancel: async id => { if (!confirm('إلغاء الطلب؟ (ما بينبعت لشركة التوصيل)')) return; const {error} = await sb.from('ext_orders').update({status: 'cancelled'}).eq('id', N(id)); if (error) throw error; render(true); },
