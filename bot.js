@@ -615,21 +615,22 @@ async function vStock() {
   return `<div class="head"><h1>📦 المخزون</h1><span class="sp"></span><button class="btn sm" data-act="tab" data-id="stock">تحديث</button></div>
     <div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:10px">
       ${card('كان بالمخزن أول اليوم', tot.open)}${card('انباع اليوم', tot.sold)}${card('متبقي هلأ', tot.left)}${card('لازم تشتري لآخر اليوم', tot.buy, tot.buy > 0 ? ';color:#c0392b' : '')}</div>
-    <div class="card"><h2>المنتجات</h2><div style="overflow:auto"><table class="tbl"><tr><th>المنتج</th><th>كان عندك أول اليوم</th><th>اشتريت اليوم</th><th>انباع اليوم</th><th>متبقي هلأ</th><th>متوقع ينباع لآخر اليوم</th><th>لازم تشتري</th></tr>
+    <div class="card"><h2>المنتجات</h2><div style="overflow:auto"><table class="tbl"><tr><th>المنتج</th><th>كان عندك أول اليوم</th><th>اشتريت اليوم</th><th>انباع اليوم</th><th>متبقي هلأ</th><th title="طلبات متأكدة لسا ما طلعت مع شركة التوصيل (مخصومة من المتبقي)">لسا ما طلع</th><th>متوقع ينباع لآخر اليوم</th><th>لازم تشتري</th></tr>
       ${sorted.map(r => `<tr><td><b>${esc(r.name)}</b>${r.available === false ? ' <small class="m">(مخفي)</small>' : ''}<br><small class="m" title="معدل البيع اليومي آخر 7 أيام">آخر جرد: ${dt(r.last_count_at)} · معدل يومي ${n1(r.avg_day)}</small></td>
         <td>${n1(open(r))}</td><td>${N(r.bought_today) ? '+' + n1(r.bought_today) : '—'}</td><td>${N(r.sold_today) ? '−' + n1(r.sold_today) : '—'}</td>
         <td>${r.stock != null && N(r.stock) < 0 ? `<b style="color:#c0392b" title="المباع أكثر من الموجود: في شراء ما انسجّل أو الجرد قديم">${n1(r.stock)}</b>` : `<b>${n1(r.stock)}</b>`}</td>
+        <td>${N(r.pending) ? n1(r.pending) : '—'}</td>
         <td title="معدل آخر 7 أيام من هالساعة لآخر اليوم × ${r.pace} (بيع اليوم مقارنة بالعادة)">${n1(r.expect_rest)}${N(r.pace) !== 1 ? ` <small class="m">×${r.pace}</small>` : ''}</td>
         <td>${N(r.to_buy) > 0 ? `<b style="color:#c0392b">${r.to_buy}</b>` : '<span style="color:#27ae60">✓ مكفي</span>'}</td></tr>`).join('')}</table></div>
       <p class="hint"><b>متبقي هلأ</b> = كان عندك أول اليوم + اشتريت − انباع. <b>لازم تشتري</b> = المتوقع ينباع لآخر اليوم + 20% احتياط − المتبقي (التوقع من بيع آخر 7 أيام بنفس الساعات، وبيزيد إذا اليوم أقوى من العادة). المنتجات اللي لازم تشتريها أول القائمة.<br>المباع: كل طرد بالتوصيل (حتى المرفوض والراجع، لأنه طلع من المخزن). <b>بيرجع للمخزن</b> بس الطلب اللي انلغى قبل ما ينطبع على التوصيل. <b>«؟»</b> يعني لسا ما عملت جرد للمنتج.</p></div>
     <div class="card"><h2>تسجيل حركة</h2>
       <div class="grid2"><label>المنتج<select id="stP">${opts}</select></label>
-        <label>النوع<select id="stK"><option value="purchase">🛒 شراء (اشتريت بضاعة)</option><option value="count">📋 جرد (العدد الفعلي بالمخزن هلأ)</option><option value="adjust">✏️ تعديل (تالف، مرتجع، هدية… بالسالب أو الموجب)</option></select></label>
+        <label>النوع<select id="stK"><option value="purchase">🛒 شراء (اشتريت بضاعة)</option><option value="count">📋 جرد (عدّ كل إشي بالمستودع، حتى الكراتين المجهزة)</option><option value="adjust">✏️ تعديل (تالف، مرتجع، هدية… بالسالب أو الموجب)</option></select></label>
         <label>الكمية (حبة)<input id="stQ" type="number" step="1" inputmode="numeric"></label>
         <label>سعر الحبة (اختياري)<input id="stC" type="number" step="0.01"></label>
         <label>ملاحظة<input id="stN" placeholder="مثلاً: من المورد أبو أحمد"></label></div>
       <button class="btn pri" data-act="stockAdd">حفظ</button>
-      <p class="hint">أول مرة: اعمل <b>جرد</b> لكل منتج (كم حبة عندك هلأ). بعدها سجّل كل <b>شراء</b>، والنظام بينقص المباع لحاله من الطلبات.</p></div>
+      <p class="hint"><b>الجرد:</b> عدّ كل البضاعة بالمستودع زي ما هي (حتى الكراتين المجهزة اللي لسا ما أخذتها الشركة)، والنظام بيطرح لحاله الطلبات اللي لسا ما طلعت. <b>اليوم</b> بالمخزون بيخلص الساعة 2 بالليل (بعد الجولة).<br>أول مرة: اعمل <b>جرد</b> لكل منتج (كم حبة عندك هلأ). بعدها سجّل كل <b>شراء</b>، والنظام بينقص المباع لحاله من الطلبات.</p></div>
     <div class="card"><h2>آخر الحركات</h2><div style="overflow:auto"><table class="tbl"><tr><th>الوقت</th><th>المنتج</th><th>النوع</th><th>الكمية</th><th>سعر الحبة</th><th>ملاحظة</th><th>مين</th><th></th></tr>
       ${moves.map(m => `<tr><td><small>${new Date(m.at).toLocaleString('ar-JO', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'})}</small></td><td>${esc(m.bot_products?.name || '')}</td><td>${K[m.kind] || m.kind}</td><td>${m.qty}</td><td>${m.unit_cost ?? '—'}</td><td>${esc(m.note || '')}</td><td><small class="m">${esc(m.by_name || '')}</small></td>
         <td><button class="btn sm" data-act="stockDel" data-id="${m.id}">حذف</button></td></tr>`).join('') || '<tr><td colspan="8" class="m">لسا ما في حركات. ابدأ بجرد.</td></tr>'}</table></div></div>`;
