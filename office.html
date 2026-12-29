@@ -52,6 +52,15 @@ input,select{border:1px solid var(--line);border-radius:10px;padding:7px 10px;ba
 /* البطاقة الجانبية */
 #drawer{position:fixed;top:0;bottom:0;right:0;width:min(460px,100vw);background:#f8fafc;z-index:8;box-shadow:-10px 0 30px #0004;transform:translateX(105%);transition:transform .25s;display:flex;flex-direction:column}
 #drawer.open{transform:none}
+#drawer .dgrip{position:absolute;left:-4px;top:0;bottom:0;width:10px;cursor:ew-resize;z-index:2}
+#drawer .dgrip:hover{background:#16a34a33}
+.bub.wide .tx{max-width:100%;flex:1;min-width:0}
+.ktbl{margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px 8px}
+.ktbl table{border-collapse:collapse;width:100%;font-size:12.5px;white-space:nowrap}
+.ktbl th{background:#14532d;color:#fff;padding:6px 8px;position:sticky;top:0}
+.ktbl td{padding:5px 8px;border-bottom:1px solid #e2e8f0}
+.ktbl tr:nth-child(even) td{background:#f8fafc}
+.ktbl tr.tot td{font-weight:700;background:#e2e8f0}
 #drawer .dh{display:flex;align-items:center;gap:10px;padding:14px 16px;background:#fff;border-bottom:1px solid var(--line)}
 #drawer .dh .av{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:24px;color:#fff}
 #drawer .dh h2{margin:0;font-size:17px} #drawer .dh .x{margin-inline-start:auto}
