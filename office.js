@@ -402,7 +402,7 @@ function paintDrawer() {
       <label class="row" style="gap:4px"><small>حد الصرف $</small><input id="cap" type="number" min="0" step="1" value="${p.monthly_cap ?? ''}" style="width:90px"></label><button class="btn sm" id="capS">حفظ</button>
       ${!core ? `<button class="btn sm" id="rm">شيل الموظف</button>` : ''}</div>` : ''}
     ${S.admin && p.id === 'manager' ? managerBox() + '<div id="waBox"></div>' : ''}${S.admin && p.id === 'hr' ? hrBox() + '<div id="humBox"></div>' : ''}${S.admin && !p.planned ? dutyBox(p) + learnBox(p) : ''}${S.admin && p.active && ['design', 'video'].includes(p.id) ? makeBox(p) : ''}${S.admin && !p.planned && !['manager', 'hr', 'sales', 'ops'].includes(p.id) ? `<div class="sec box"><label class="row" style="gap:8px"><input type="checkbox" id="autoT" ${p.auto ? 'checked' : ''}> <b>🤖 ${esc(p.name)} بيشتغل لحاله</b></label><small class="m">نتايجه بتخلص لحالها بدون ما تراجعها. اللي بيطلع برّا (إعلان، رسالة، فلوس، مخزون) بيضل يستنى موافقتك دايماً. شغّلها لما تشوف إنه تعلّم منيح.</small></div>` : ''}${S.admin && p.skill === 'warehouse' ? '<div id="whBox"></div>' : ''}${S.admin && !['sales', 'ops', 'ads', 'manager', 'hr', 'design', 'video', 'call'].includes(p.id) && !p.planned ? runBox(p) : ''}
-    ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="max-height:340px;overflow:auto"><p class="m">…</p></div>
+    ${S.admin && p.active ? `<div class="sec"><h3>💬 احكي مع ${esc(p.name)}</h3><div class="box" id="chatBox" style="height:${(()=>{try{return Number(localStorage.getItem('office_chat_h'))||480}catch{return 480}})()}px;min-height:200px;overflow:auto;resize:vertical"><p class="m">…</p></div>
       <div class="row" style="margin-top:6px;flex-wrap:nowrap"><input id="chatIn" placeholder="اكتبله…" style="flex:1">${p.id === 'ads' ? `<label class="btn sm" title="ارفع فيديوهات أو صور للإعلان (لحد 50 ميغا للملف)">📎<input id="chatFile" type="file" multiple accept="video/mp4,video/quicktime,video/webm,image/jpeg,image/png,image/webp" style="display:none"></label>` : ''}<button class="btn pri sm" id="chatGo">ابعت</button></div><div id="chatUp" class="m"></div></div>` : ''}
     <div class="sec"><h3>📈 الأداء</h3>${perf || '<p class="m">ما في أرقام لسا.</p>'}</div>
     ${S.admin ? `<div class="sec"><h3>📋 مهامه</h3><div id="taskBox"><p class="m">…</p></div></div>` : ''}${rewardBox(p)}`;
@@ -486,6 +486,7 @@ const TS = {todo: ['بالدور', 'p-pl'], doing: ['عم يشتغل', 'p-pl'], 
 async function loadChat(p) {
   const {data} = await sb.from('office_chat').select('who,text,created_at').eq('sid', p.id).order('id', {ascending: false}).limit(30);
   const box = $('#chatBox'); if (!box) return;
+  try { new ResizeObserver(() => { if (box.offsetHeight > 150) localStorage.setItem('office_chat_h', box.offsetHeight); }).observe(box); } catch { /* */ }
   const list = (data || []).reverse();
   box.innerHTML = list.map(m => chatBub(m.who, m.text, p)).join('') || `<p class="m">احكي مع ${esc(p.name)} عن شغله، اسأله، أو اعطيه ملاحظة.</p>`;
   box.scrollTop = 1e6;
@@ -516,9 +517,44 @@ async function loadChat(p) {
     st.textContent = '✅ انرفعوا. اكتب شو بدك (المنتج، النص، الميزانية، الصفحة) وابعت.';
   };
 }
+// 📋 كشف مازن: جدول مرتب، وبينحفظ صورة
+const TBL = [];
+function tblHtml(t) {
+  const i = TBL.push(t) - 1;
+  const cell = (v, j) => { const n = typeof v === 'number'; const neg = n && v < 0 && /ربح/.test(t.cols[j] || ''); return `<td style="${n ? 'text-align:center;' : ''}${neg ? 'color:#b91c1c;font-weight:600' : ''}">${esc(String(v))}</td>`; };
+  return `<div class="ktbl"><div class="row" style="justify-content:space-between;margin:6px 0"><b>${esc(t.title)}</b><button class="btn sm" data-tblimg="${i}">📷 صورة</button></div>
+    <div style="overflow:auto"><table><thead><tr>${t.cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r, k) => `<tr class="${r[0] === 'المجموع' ? 'tot' : ''}">${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>${t.note ? `<small class="m">${esc(t.note)}</small>` : ''}</div>`;
+}
+function tblPng(t) {
+  const f = '14px Tahoma, Arial', pad = 10, rh = 30, cv = document.createElement('canvas'), g = cv.getContext('2d');
+  g.font = f;
+  const all = [t.cols, ...t.rows].map(r => r.map(v => String(v)));
+  const w = t.cols.map((_, j) => Math.min(260, Math.max(...all.map(r => g.measureText(r[j] ?? '').width)) + pad * 2));
+  const W = w.reduce((a, b) => a + b, 0) + 20, H = rh * (all.length + 1) + 30;
+  cv.width = W * 2; cv.height = H * 2; g.scale(2, 2);
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.direction = 'rtl'; g.textBaseline = 'middle';
+  g.font = 'bold 16px Tahoma, Arial'; g.fillStyle = '#0f172a'; g.textAlign = 'right'; g.fillText(t.title, W - 10, 20);
+  all.forEach((r, i) => {
+    const y = 36 + i * rh; let x = W - 10;
+    g.fillStyle = i === 0 ? '#14532d' : r[0] === 'المجموع' ? '#e2e8f0' : i % 2 ? '#fff' : '#f1f5f9'; g.fillRect(10, y, W - 20, rh);
+    r.forEach((v, j) => {
+      const neg = i > 0 && /ربح/.test(t.cols[j] || '') && Number(v) < 0;
+      g.font = i === 0 || r[0] === 'المجموع' ? 'bold ' + f : f; g.fillStyle = i === 0 ? '#fff' : neg ? '#b91c1c' : '#0f172a';
+      let s2 = v; while (g.measureText(s2).width > w[j] - pad * 2 && s2.length > 3) s2 = s2.slice(0, -2) + '…';
+      g.textAlign = 'center'; g.fillText(s2, x - w[j] / 2, y + rh / 2); x -= w[j];
+    });
+  });
+  const a2 = document.createElement('a'); a2.download = (t.title || 'كشف').replace(/[\\/:*?"<>|]/g, '-') + '.png'; a2.href = cv.toDataURL('image/png'); a2.click();
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-tblimg]'); if (b) tblPng(TBL[Number(b.dataset.tblimg)]); });
+const staffTxt = text => {
+  const [t, j] = String(text ?? '').split('\n<<T>>');
+  let tb = ''; try { if (j) tb = tblHtml(JSON.parse(j)); } catch { /* نص بس */ }
+  return `<span style="white-space:pre-wrap">${esc(t)}</span>${tb}`;
+};
 const chatBub = (who, text, p) => who === 'owner'
   ? `<div class="bub owner"><div class="av2" style="background:#b45309">👑</div><div class="tx"><b>وليد</b>${esc(text)}</div></div>`
-  : `<div class="bub"><div class="av2" style="background:${esc(p.color || '#64748b')}">${esc(p.emoji || '')}</div><div class="tx"><b>${esc(p.name)}</b><span style="white-space:pre-wrap">${esc(text)}</span></div></div>`;
+  : `<div class="bub${String(text).includes('<<T>>') ? ' wide' : ''}"><div class="av2" style="background:${esc(p.color || '#64748b')}">${esc(p.emoji || '')}</div><div class="tx"><b>${esc(p.name)}</b>${staffTxt(text)}</div></div>`;
 async function loadTasks(sid) {
   const {data} = await sb.from('office_tasks').select('*').eq('sid', sid).order('id', {ascending: false}).limit(15);
   const box = $('#taskBox'); if (!box) return;
@@ -1156,3 +1192,22 @@ function adCard(a) {
       <div style="margin-top:4px">${rateBtns('ads', 'report', S.rep?.id || '', 'تقييمه لإعلان «' + String(a.name || '').slice(0, 40).replace(/[|]/g, ' ') + '»')}</div></div></div>`;
 }
 boot();
+
+/* ↔️ عرض لوحة الموظف: اسحب طرفها، أو ⛶ لتكبيرها */
+(() => {
+  const d = document.getElementById('drawer'); if (!d) return;
+  try { const w = Number(localStorage.getItem('office_dw')); if (w) d.style.width = Math.min(w, innerWidth) + 'px'; } catch { /* */ }
+  const h = document.createElement('div'); h.className = 'dgrip'; h.title = 'اسحب لتكبير أو تصغير'; d.appendChild(h);
+  h.addEventListener('pointerdown', e => {
+    e.preventDefault(); h.setPointerCapture(e.pointerId); d.style.transition = 'none';
+    const mv = ev => { d.style.width = Math.max(340, Math.min(innerWidth, innerWidth - ev.clientX)) + 'px'; };
+    const up = () => { h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); d.style.transition = ''; try { localStorage.setItem('office_dw', parseInt(d.style.width)); } catch { /* */ } };
+    h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up);
+  });
+  const dh = document.getElementById('dh');
+  new MutationObserver(() => {
+    if (!dh.querySelector('.dwide')) { const b = document.createElement('button'); b.className = 'btn sm dwide'; b.textContent = '⛶'; b.title = 'كبّر / صغّر';
+      b.onclick = () => { const big = parseInt(d.style.width || 460) < innerWidth * 0.8; d.style.width = (big ? Math.round(innerWidth * 0.92) : 460) + 'px'; try { localStorage.setItem('office_dw', parseInt(d.style.width)); } catch { /* */ } };
+      dh.insertBefore(b, dh.querySelector('.x')); }
+  }).observe(dh, { childList: true });
+})();
