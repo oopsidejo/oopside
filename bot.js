@@ -105,7 +105,7 @@ async function loadModelNow() {
 /* ================= الهيكل ================= */
 const has = r => can() || (S.me?.roles || []).includes(r);
 const TABS = () => [has('orders') && ['orders', 'الطلبات', N(S.stats.review)], has('chats') && ['convs', 'المحادثات'], has('ads') && ['ads', '📊 الإعلانات'], has('stock') && ['stock', '📦 المخزون'], has('delivery') && ['dlv', '🚚 التوصيل'],
-  has('products') && ['products', 'المنتجات'], has('learn') && ['learn', 'التعلّم والتجربة', N(S.stats.lessons_pending)], has('pages') && ['pages', 'الصفحات'], has('settings') && ['settings', 'الإعدادات']].filter(Boolean);
+  has('products') && ['products', 'المنتجات'], has('learn') && ['learn', 'التعلّم والتجربة', N(S.stats.lessons_pending)], has('pages') && ['pages', 'الصفحات'], has('settings') && ['settings', 'الإعدادات'], S.me?.admin && ['ext', '🏢 العملاء']].filter(Boolean);
 function drawTop() {
   const on = S.set.enabled, wa = S.stats.wa?.status;
   $('#topStatus').innerHTML = (can() ? `<button class="pill ${on ? 'on' : 'off'}" data-act="toggleBot" title="اضغط للتغيير">${on ? '● البوت شغّال' : '● البوت موقف'}</button>` : `<span class="pill ${on ? 'on' : 'off'}">${on ? '● البوت شغّال' : '● البوت موقف'}</span>`) +
@@ -121,7 +121,7 @@ async function render(quiet) {
   const v = $('#view');
   if (!quiet) v.innerHTML = '<div class="empty"><div class="spin"></div></div>';
   if (!TABS().some(t => t[0] === S.tab)) S.tab = TABS()[0]?.[0] || 'orders';
-  try { v.innerHTML = await ({orders: vOrders, convs: vConvs, ads: vAds, stock: vStock, dlv: vDlv, products: vProducts, learn: vLearn, pages: vPages, settings: vSettings}[S.tab] || vOrders)(); }
+  try { v.innerHTML = await ({orders: vOrders, convs: vConvs, ads: vAds, stock: vStock, dlv: vDlv, products: vProducts, learn: vLearn, pages: vPages, settings: vSettings, ext: vExt}[S.tab] || vOrders)(); }
   catch (e) { v.innerHTML = `<div class="card err">${esc(errMsg(e))}</div>`; }
   afterRender();
 }
@@ -927,6 +927,127 @@ const A = {
   copyTok: async () => { await navigator.clipboard.writeText($('#mbody input').value); toast('انسخ'); },
   renewTok: async () => { if (!confirm('البرنامج الحالي رح يوقف لحد ما تحط الرمز الجديد. أكيد؟')) return; $('#mbody input').value = await rpc('bot_bridge_token', {renew: true}); toast('انعمل رمز جديد'); },
 };
+
+/* ================= 🏢 العملاء الخارجيين (منفصل تماماً عن نظامنا) ================= */
+const EXT_ST = {new: ['جديد (ما انبعت)', 'warn'], pushed: ['✅ انبعت لشركة التوصيل', 'good'], failed: ['⚠ فشل الإرسال', 'bad'], cancelled: ['ملغي', '']};
+const monthStart = () => { const d = new Date(Date.now() + 3 * 36e5); return d.toISOString().slice(0, 8) + '01'; };
+const todayIso = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+async function vExt() {
+  if (!S.me?.admin) return '<div class="card err">هاي الشاشة للمدير العام بس</div>';
+  const {data: cl, error} = await sb.from('ext_clients').select('*').order('id');
+  if (error) return `<div class="card err">${esc(/ext_clients/.test(error.message) ? 'لازم تشغّل ملف ext.sql بـ SQL Editor أول' : error.message)}</div>`;
+  S.extList = cl || [];
+  if (!S.extC && S.extList.length) S.extC = S.extList[0].id;
+  const c = S.extList.find(x => x.id === S.extC);
+  const head = `<div class="head"><h1>🏢 العملاء الخارجيين</h1><span class="sp"></span><button class="btn pri" data-act="extNew">+ عميل جديد</button></div>
+    <p class="m" style="margin-top:0">صفحات العملاء منفصلة عن نظامك تماماً: محادثاتهم وطلباتهم ومنتجاتهم ما بتطلع بطلباتك ولا مخزونك ولا إعلاناتك ولا تقاريرك.</p>
+    <div class="chips">${S.extList.map(x => `<button class="chip ${x.id === S.extC ? 'on' : ''}" data-act="extPick" data-id="${x.id}">${esc(x.name)}${x.active ? '' : ' (موقف)'}</button>`).join('')}</div>`;
+  if (!c) return head + '<div class="empty card">ما في عملاء لسا. اضغط «عميل جديد».</div>';
+  const sub = S.extSub || 'orders';
+  const subs = [['orders', 'الطلبات'], ['convs', 'المحادثات'], ['products', 'المنتجات'], ['bill', '💰 الفاتورة'], ['cfg', '⚙️ الإعدادات']];
+  const [{data: pages}, hasKey] = await Promise.all([sb.from('ext_pages').select('page_id').eq('client_id', c.id), rpc('ext_has_key', {cid: c.id}).catch(() => false)]);
+  const warn = [!(pages || []).length && 'ما في صفحة مربوطة بهالعميل', !hasKey && 'مفتاح شركة التوصيل مش محطوط (الطلبات ما رح تنبعت)', !c.wa_number && 'رقم واتساب العميل مش محطوط (التحويلات ما رح توصله)', !c.bot_on && 'البوت موقف على هالعميل'].filter(Boolean);
+  let body = '';
+  if (sub === 'orders') {
+    const {data: o} = await sb.from('ext_orders').select('*').eq('client_id', c.id).order('created_at', {ascending: false}).limit(200);
+    body = `<div class="list">${(o || []).map(x => `<div class="item"><div class="c1"><b>#E${x.id}</b> ${pill(...(EXT_ST[x.status] || [x.status]))} ${x.partner_ref ? pill('رقمهم ' + esc(x.partner_ref), 'info') : ''} ${x.no_inspect ? pill('ممنوع المعاينة', 'warn') : ''}<br>
+      👤 ${esc(x.customer)} · 📞 <a href="${waLink(x.phone)}" target="_blank" rel="noopener">${esc(x.phone)}</a> · 📍 ${esc([x.city, x.area, x.address].filter(Boolean).join(' - '))}<br>
+      ${(x.items || []).map(i => `• ${esc(i.product)} × ${i.qty}`).join('<br>')}<br><b>المجموع: ${jd(x.total)}</b> <small class="m">${tm(x.created_at)}</small>
+      ${x.push_error ? `<br><small class="err">${esc(x.push_error)}</small>` : ''}</div>
+      <div class="row">${x.status !== 'pushed' && x.status !== 'cancelled' ? `<button class="btn sm pri" data-act="extPush" data-id="${x.id}">📤 ابعت لشركة التوصيل</button>` : ''}${x.status !== 'cancelled' && x.status !== 'pushed' ? `<button class="btn sm dng" data-act="extCancel" data-id="${x.id}">إلغاء</button>` : ''}</div></div>`).join('') || '<div class="empty card">ما في طلبات لسا</div>'}</div>`;
+  } else if (sub === 'convs') {
+    const {data: v} = await sb.from('ext_convs').select('*').eq('client_id', c.id).order('last_in', {ascending: false, nullsFirst: false}).limit(200);
+    body = `<div class="list">${(v || []).map(x => `<div class="item" data-act="extConv" data-id="${x.id}" style="cursor:pointer"><div class="c1"><b>${esc(x.customer || 'زبون')}</b> ${x.handoff ? pill('🙋 محوّل', 'warn') : ''} ${x.paused_until && Date.parse(x.paused_until) > Date.now() ? pill('موظف رد، البوت ساكت', 'info') : ''} ${x.bot_off ? pill('البوت موقف', 'bad') : ''}
+      ${x.handoff_reason ? `<br><small class="m">${esc(x.handoff_reason)}</small>` : ''}</div><small class="m">${ago(x.last_in)}</small></div>`).join('') || '<div class="empty card">ما في محادثات لسا</div>'}</div>`;
+  } else if (sub === 'products') {
+    const {data: p} = await sb.from('ext_products').select('*').eq('client_id', c.id).order('sort').order('name');
+    S.extProds = p || [];
+    body = `<div class="row" style="margin-bottom:10px"><button class="btn pri" data-act="extProd">+ منتج</button></div><div class="list">${S.extProds.map(x => `<div class="item"><div class="c1"><b>${esc(x.name)}</b> ${x.available ? '' : pill('مش متوفر', 'bad')} ${x.no_inspect ? pill('ممنوع المعاينة', 'warn') : ''}<br>${jd(x.price)} ${x.offers ? '· ' + esc(x.offers) : ''}</div>
+      <button class="btn sm" data-act="extProd" data-id="${x.id}">تعديل</button></div>`).join('') || '<div class="empty card">ما في منتجات لهالعميل لسا</div>'}</div>`;
+  } else if (sub === 'bill') {
+    const from = S.extFrom || monthStart(), to = S.extTo || todayIso();
+    const b = await rpc('ext_bill', {cid: c.id, d_from: from, d_to: to});
+    const rate = N(S.set?.usd_jd) || 0.709;
+    body = `<div class="row" style="margin-bottom:10px">من <input type="date" id="extFrom" value="${from}" style="width:auto"> لـ <input type="date" id="extTo" value="${to}" style="width:auto"></div>
+      <div class="card"><div class="grid2"><div><small class="m">عدد الردود</small><h2 style="margin:4px 0">${N(b.replies)}</h2></div><div><small class="m">سعر الرد (بتحاسبه)</small><h2 style="margin:4px 0">${N(b.price_per_reply)} د.أ</h2></div>
+      <div><small class="m">💰 المطلوب من العميل</small><h2 style="margin:4px 0">${N(b.bill_jd).toFixed(3)} د.أ</h2></div><div><small class="m">الطلبات</small><h2 style="margin:4px 0">${N(b.orders)}</h2></div></div>
+      <p class="m" style="margin-bottom:0">التكلفة الحقيقية عليك (إلك إنت بس): $${N(b.cost_usd).toFixed(3)} ≈ ${(N(b.cost_usd) * rate).toFixed(3)} د.أ · متوسط الرد ${N(b.replies) ? (N(b.cost_usd) / N(b.replies) * rate).toFixed(4) : 0} د.أ · ربحك ${(N(b.bill_jd) - N(b.cost_usd) * rate).toFixed(3)} د.أ</p></div>
+      <div class="card" style="margin-top:10px;overflow:auto"><table class="tbl"><tr><th>اليوم</th><th>الردود</th><th>المطلوب</th><th>التكلفة الحقيقية</th></tr>${(b.days || []).map(d => `<tr><td>${d.day}</td><td>${d.replies}</td><td>${(d.replies * N(b.price_per_reply)).toFixed(3)} د.أ</td><td>$${N(d.cost_usd).toFixed(3)}</td></tr>`).join('') || '<tr><td colspan="4" class="m">ما في ردود بهالفترة</td></tr>'}</table></div>`;
+  } else {
+    body = `<div class="card"><p style="margin-top:0"><b>${esc(c.name)}</b> · المتجر: ${esc(c.store_name || '—')} · واتساب: ${esc(c.wa_number || '—')} · التوصيل: ${N(c.delivery_fee) ? jd(c.delivery_fee) : 'مجاني'} · سعر الرد: ${N(c.price_per_reply)} د.أ</p>
+      <p class="m">الصفحات: ${(pages || []).map(p => esc(p.page_id)).join('، ') || '—'} · مفتاح شركة التوصيل: ${hasKey ? '✅ محطوط' : '❌ مش محطوط'}</p>
+      <div class="row"><button class="btn pri" data-act="extEdit">تعديل الإعدادات</button><button class="btn" data-act="extKey">🔑 مفتاح شركة التوصيل</button>${hasKey ? '<button class="btn" data-act="extTest">🩺 فحص الاتصال</button>' : ''}</div></div>`;
+  }
+  return head + (warn.length ? `<div class="card err" style="margin-bottom:10px"><small>${warn.map(esc).join('<br>')}</small></div>` : '') +
+    `<div class="chips">${subs.map(([k, t]) => `<button class="chip ${sub === k ? 'on' : ''}" data-act="extSub" data-id="${k}">${t}</button>`).join('')}</div>` + body;
+}
+const extForm = (c = {}) => `<div class="grid2"><label>اسم العميل<input name="name" required value="${esc(c.name || '')}"></label><label>اسم المتجر (البوت بيحكي باسمه)<input name="store_name" value="${esc(c.store_name || '')}"></label>
+  <label>واتساب العميل (للتحويلات والطلبات)<input name="wa_number" dir="ltr" placeholder="07XXXXXXXX" value="${esc(c.wa_number || '')}"></label><label>أجرة التوصيل على الزبون (0 = مجاني)<input name="delivery_fee" type="number" step="0.01" value="${N(c.delivery_fee)}"></label>
+  <label>سعر الرد اللي بتحاسبه عليه (دينار)<input name="price_per_reply" type="number" step="0.0001" value="${N(c.price_per_reply)}"></label><label>صفحات العميل (أرقام الصفحات، بفاصلة)<input name="pages" dir="ltr" value="${esc(c._pages || '')}"></label>
+  <label>اسم المرسل عند شركة التوصيل<input name="sender_name" value="${esc(c.sender_name || '')}"></label><label>رقم المرسل<input name="sender_phone" dir="ltr" value="${esc(c.sender_phone || '')}"></label></div>
+  <label>تعليمات البوت لهالعميل (الدفع، المعاينة، الأسلوب، أي قانون خاص)<textarea name="persona" rows="7">${esc(c.persona || '')}</textarea></label>
+  <label class="switch"><input type="checkbox" name="bot_on" ${c.bot_on !== false ? 'checked' : ''}> البوت شغّال على صفحاته</label>
+  <label class="switch"><input type="checkbox" name="auto_push" ${c.auto_push !== false ? 'checked' : ''}> الطلب بينبعت لشركة التوصيل أول ما يتثبّت</label>
+  <label class="switch"><input type="checkbox" name="active" ${c.active !== false ? 'checked' : ''}> العميل فعّال</label>`;
+async function extSave(f, id) {
+  const row = {name: val(f, 'name'), store_name: val(f, 'store_name'), wa_number: val(f, 'wa_number') || null, delivery_fee: N(val(f, 'delivery_fee')), price_per_reply: N(val(f, 'price_per_reply')),
+    sender_name: val(f, 'sender_name') || null, sender_phone: val(f, 'sender_phone') || null, persona: val(f, 'persona'), bot_on: val(f, 'bot_on'), auto_push: val(f, 'auto_push'), active: val(f, 'active')};
+  const pages = val(f, 'pages').split(/[,،\s]+/).map(x => x.replace(/\D/g, '')).filter(x => x.length >= 5);
+  let cid = id;
+  if (id) { const {error} = await sb.from('ext_clients').update(row).eq('id', id); if (error) throw error; }
+  else { const {data, error} = await sb.from('ext_clients').insert(row).select('id').single(); if (error) throw error; cid = data.id; }
+  // صفحات العميل: نفس الصفحة ما بتكون لعميلين، وصفحة عليها البوت تبعك بتنطفي عندك
+  const {data: taken} = await sb.from('ext_pages').select('page_id,client_id').in('page_id', pages.length ? pages : ['-']);
+  const clash = (taken || []).filter(t => t.client_id !== cid);
+  if (clash.length) throw new Error('الصفحة ' + clash.map(t => t.page_id).join('، ') + ' مربوطة بعميل ثاني');
+  await sb.from('ext_pages').delete().eq('client_id', cid).not('page_id', 'in', `(${pages.map(p => `"${p}"`).join(',') || '"-"'})`);
+  if (pages.length) { const {error} = await sb.from('ext_pages').upsert(pages.map(p => ({page_id: p, client_id: cid})), {onConflict: 'page_id'}); if (error) throw error; }
+  const mine = S.pages.filter(p => pages.includes(p.page_id) && p.enabled);
+  for (const p of mine) await sb.from('bot_pages').update({enabled: false}).eq('page_id', p.page_id);
+  if (mine.length) S.pages = (await sb.from('bot_pages').select('*').order('name')).data || [];
+  S.extC = cid; toast('انحفظ'); render(true);
+}
+Object.assign(A, {
+  extPick: id => { S.extC = N(id); S.extSub = 'orders'; render(); },
+  extSub: id => { S.extSub = id; render(); },
+  extNew: () => modal('عميل خارجي جديد', extForm(), f => extSave(f, null)),
+  extEdit: async () => {
+    const c = S.extList.find(x => x.id === S.extC); const {data: pg} = await sb.from('ext_pages').select('page_id').eq('client_id', c.id);
+    modal('إعدادات ' + c.name, extForm({...c, _pages: (pg || []).map(p => p.page_id).join(', ')}), f => extSave(f, c.id));
+  },
+  extKey: () => modal('🔑 مفتاح شركة التوصيل (Logestechs)', `<p class="m" style="margin-top:0">مفتاح الـ API تبع حساب العميل عند شركة التوصيل. بينحفظ بالسيرفر بس، وما حدا بيقدر يشوفه بعد الحفظ (ولا إنت).</p><input name="k" type="password" dir="ltr" required autocomplete="off">`,
+    async f => { await rpc('ext_set_key', {cid: S.extC, k: val(f, 'k')}); toast('انحفظ المفتاح'); render(true); }),
+  extTest: async () => { const r = await fn({action: 'ext_test', client_id: S.extC}); toast(`✅ الاتصال شغّال: ${r.cities} مدينة عندهم`); },
+  extPush: async id => { const r = await fn({action: 'ext_push', order_id: N(id)}); r.ok ? toast('✅ انبعت' + (r.ref ? ' — رقمهم ' + r.ref : '')) : toast(r.error, true); render(true); },
+  extCancel: async id => { if (!confirm('إلغاء الطلب؟ (ما بينبعت لشركة التوصيل)')) return; const {error} = await sb.from('ext_orders').update({status: 'cancelled'}).eq('id', N(id)); if (error) throw error; render(true); },
+  extProd: id => {
+    const p = (S.extProds || []).find(x => x.id === id) || {};
+    modal(p.id ? 'تعديل منتج' : 'منتج جديد', `<div class="grid2"><label>الاسم<input name="name" required value="${esc(p.name || '')}"></label><label>أسماء ثانية (بفاصلة)<input name="aliases" value="${esc(p.aliases || '')}"></label>
+      <label>السعر (دينار)<input name="price" type="number" step="0.01" required value="${p.price ?? ''}"></label><label>العروض (مثلاً: حبتين بـ 10)<input name="offers" value="${esc(p.offers || '')}"></label></div>
+      <label>المعلومات<textarea name="info" rows="5">${esc(p.info || '')}</textarea></label><label>أسئلة متكررة (س: / ج:)<textarea name="faq" rows="4">${esc(p.faq || '')}</textarea></label>
+      <label>روابط الصور (رابط بكل سطر)<textarea name="images" rows="2" dir="ltr">${esc((p.images || []).join('\n'))}</textarea></label>
+      <label class="switch"><input type="checkbox" name="available" ${p.available !== false ? 'checked' : ''}> متوفر</label><label class="switch"><input type="checkbox" name="no_inspect" ${p.no_inspect ? 'checked' : ''}> ممنوع المعاينة (استعمال شخصي)</label>
+      ${p.id ? `<button type="button" class="btn sm dng" data-act="extProdDel" data-id="${p.id}">حذف المنتج</button>` : ''}`,
+      async f => {
+        const row = {client_id: S.extC, name: val(f, 'name'), aliases: val(f, 'aliases'), price: N(val(f, 'price')), offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'),
+          images: val(f, 'images').split('\n').map(x => x.trim()).filter(x => /^https?:\/\//.test(x)), available: val(f, 'available'), no_inspect: val(f, 'no_inspect'), updated_at: new Date().toISOString()};
+        const {error} = p.id ? await sb.from('ext_products').update(row).eq('id', p.id) : await sb.from('ext_products').insert(row);
+        if (error) throw error; toast('انحفظ المنتج'); render(true);
+      });
+  },
+  extProdDel: async id => { if (!confirm('حذف المنتج؟')) return; const {error} = await sb.from('ext_products').delete().eq('id', id); if (error) throw error; closeModal(); render(true); },
+  extConv: async id => {
+    const [{data: cv}, {data: m}] = await Promise.all([sb.from('ext_convs').select('*').eq('id', id).single(), sb.from('ext_msgs').select('*').eq('conv_id', id).order('id').limit(300)]);
+    S.extConvId = id;
+    modal(cv.customer || 'زبون', `<div class="chat"><div class="msgs" style="max-height:55vh">${(m || []).map(x => `<div class="bub ${x.dir === 'in' ? 'in' : x.by_bot ? 'bot' : 'hum'}">${msgHtml(x.text)}${x.failed ? ' ⚠ ما وصل' : ''}<small>${tm(x.at)}</small></div>`).join('')}</div></div>
+      <label style="margin-top:8px">ابعت رسالة للزبون من الصفحة<textarea name="t" rows="2"></textarea></label>
+      <div class="row">${cv.handoff || (cv.paused_until && Date.parse(cv.paused_until) > Date.now()) ? '<button type="button" class="btn" data-act="extResume">🤖 رجّع البوت يرد</button>' : ''}<button type="button" class="btn ${cv.bot_off ? '' : 'dng'}" data-act="extBotOff">${cv.bot_off ? 'شغّل البوت على هالزبون' : 'وقّف البوت على هالزبون'}</button></div>`,
+      async f => { const t = val(f, 't'); if (!t) return false; await fn({action: 'ext_send', conv_id: id, text: t}); toast('انبعت'); A.extConv(id); return false; }, 'إرسال');
+  },
+  extResume: async () => { await sb.from('ext_convs').update({handoff: false, handoff_reason: null, paused_until: null}).eq('id', S.extConvId); toast('البوت رجع يرد على هالزبون'); closeModal(); render(true); },
+  extBotOff: async () => { const {data: cv} = await sb.from('ext_convs').select('bot_off').eq('id', S.extConvId).single(); await sb.from('ext_convs').update({bot_off: !cv.bot_off}).eq('id', S.extConvId); closeModal(); render(true); },
+});
+document.addEventListener('change', e => { if (e.target.id === 'extFrom' || e.target.id === 'extTo') { S[e.target.id] = e.target.value; render(true); } });
 
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el) { if (e.target.id === 'drawer') $('#drawer').hidden = true; if (e.target.id === 'modal') closeModal(); return; }
