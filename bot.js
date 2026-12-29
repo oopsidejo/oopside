@@ -963,7 +963,7 @@ async function vExt() {
   } else if (sub === 'products') {
     const {data: p} = await sb.from('ext_products').select('*').eq('client_id', c.id).order('sort').order('name');
     S.extProds = p || [];
-    body = `<div class="row" style="margin-bottom:10px"><button class="btn pri" data-act="extProd">+ منتج</button></div><div class="list">${S.extProds.map(x => `<div class="item"><div class="c1"><b>${esc(x.name)}</b> ${x.available ? '' : pill('مش متوفر', 'bad')} ${x.no_inspect ? pill('ممنوع المعاينة', 'warn') : ''}<br>${jd(x.price)} ${x.offers ? '· ' + esc(x.offers) : ''}</div>
+    body = `<div class="row" style="margin-bottom:10px"><button class="btn pri" data-act="extProd">+ منتج</button></div><div class="list">${S.extProds.map(x => `<div class="item"><div class="c1"><b>${esc(x.name)}</b> ${x.available ? '' : pill('مش متوفر', 'bad')} ${x.no_inspect ? pill('ممنوع المعاينة', 'warn') : ''} ${x.stock == null ? '' : pill('📦 ' + x.stock + ' حبة', x.stock <= 0 ? 'bad' : x.stock <= 3 ? 'warn' : 'good')}<br>${jd(x.price)} ${x.offers ? '· ' + esc(x.offers) : ''}</div>
       <button class="btn sm" data-act="extProd" data-id="${x.id}">تعديل</button></div>`).join('') || '<div class="empty card">ما في منتجات لهالعميل لسا</div>'}</div>`;
   } else if (sub === 'bill') {
     const from = S.extFrom || monthStart(), to = S.extTo || todayIso();
@@ -1035,14 +1035,15 @@ Object.assign(A, {
   extProd: id => {
     const p = (S.extProds || []).find(x => x.id === id) || {};
     modal(p.id ? 'تعديل منتج' : 'منتج جديد', `<div class="grid2"><label>الاسم<input name="name" required value="${esc(p.name || '')}"></label><label>أسماء ثانية (بفاصلة)<input name="aliases" value="${esc(p.aliases || '')}"></label>
-      <label>السعر (دينار)<input name="price" type="number" step="0.01" required value="${p.price ?? ''}"></label><label>العروض (مثلاً: حبتين بـ 10)<input name="offers" value="${esc(p.offers || '')}"></label></div>
+      <label>السعر (دينار)<input name="price" type="number" step="0.01" required value="${p.price ?? ''}"></label><label>العروض (مثلاً: حبتين بـ 10)<input name="offers" value="${esc(p.offers || '')}"></label>
+      <label>📦 المخزون (عدد الحبات — فاضي = بدون عدّ)<input name="stock" type="number" step="1" min="0" value="${p.stock ?? ''}"></label></div>
       <label>المعلومات<textarea name="info" rows="5">${esc(p.info || '')}</textarea></label><label>أسئلة متكررة (س: / ج:)<textarea name="faq" rows="4">${esc(p.faq || '')}</textarea></label>
       <label>روابط الصور (رابط بكل سطر)<textarea name="images" rows="2" dir="ltr">${esc((p.images || []).join('\n'))}</textarea></label>
       <label class="switch"><input type="checkbox" name="available" ${p.available !== false ? 'checked' : ''}> متوفر</label><label class="switch"><input type="checkbox" name="no_inspect" ${p.no_inspect ? 'checked' : ''}> ممنوع المعاينة (استعمال شخصي)</label>
       ${p.id ? `<button type="button" class="btn sm dng" data-act="extProdDel" data-id="${p.id}">حذف المنتج</button>` : ''}`,
       async f => {
         const row = {client_id: S.extC, name: val(f, 'name'), aliases: val(f, 'aliases'), price: N(val(f, 'price')), offers: val(f, 'offers'), info: val(f, 'info'), faq: val(f, 'faq'),
-          images: val(f, 'images').split('\n').map(x => x.trim()).filter(x => /^https?:\/\//.test(x)), available: val(f, 'available'), no_inspect: val(f, 'no_inspect'), updated_at: new Date().toISOString()};
+          images: val(f, 'images').split('\n').map(x => x.trim()).filter(x => /^https?:\/\//.test(x)), available: val(f, 'available'), no_inspect: val(f, 'no_inspect'), stock: val(f, 'stock') === '' ? null : Math.max(0, Math.round(N(val(f, 'stock')))), updated_at: new Date().toISOString()};
         const {error} = p.id ? await sb.from('ext_products').update(row).eq('id', p.id) : await sb.from('ext_products').insert(row);
         if (error) throw error; toast('انحفظ المنتج'); render(true);
       });
