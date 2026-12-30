@@ -658,6 +658,37 @@ async function vAds() {
   const dec = x => `<span title="${esc(x.why)}">${x.d}</span> <small class="m">${esc(x.why)}</small>`;
   const prodOpts = (sel) => `<option value="">— مش معروف</option>${(S.products.length ? S.products : []).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}`;
   if (!S.products.length) S.products = (await sb.from('bot_products').select('id,name').order('name')).data || [];
+  // 📈 مقارنة بالفترة اللي قبلها + نمو آخر 14 يوم
+  const nDays = Math.max(1, Math.round((Date.parse(S.adsTo) - Date.parse(S.adsFrom)) / 864e5) + 1);
+  const pFrom = dayAdd(S.adsFrom, -nDays), pTo = dayAdd(S.adsFrom, -1), t14 = dayAdd(today(), -13);
+  const dFrom = [pFrom, t14].sort()[0], dTo = [S.adsTo, today()].sort().reverse()[0];
+  const dKey = dFrom + '|' + dTo;
+  if (S.adsDailyKey !== dKey || !S.adsDaily) { S.adsDaily = await fn({action: 'ads_daily', from: dFrom, to: dTo}).catch(e => ({error: e.message})); S.adsDailyKey = dKey; }
+  const DD = S.adsDaily || {};
+  const sumR = (f, to) => { const L = (DD.days || []).filter(d => d.day >= f && d.day <= to); const x = L.reduce((a, d) => ({spend: a.spend + d.spend, jd: a.jd + d.spend_jd, msgs: a.msgs + d.msgs, orders: a.orders + d.orders, goods: a.goods + d.goods}), {spend: 0, jd: 0, msgs: 0, orders: 0, goods: 0}); x.cpa = x.orders ? x.jd / x.orders : null; x.conv = x.msgs ? x.orders / x.msgs * 100 : null; return x; };
+  const cur = sumR(S.adsFrom, S.adsTo), prv = sumR(pFrom, pTo);
+  const isToday = S.adsFrom === today() && S.adsTo === today();
+  const delta = (a, b, lowerBetter = false) => { if (a == null || b == null || !b) return '<small class="m">—</small>'; const p = (a - b) / b * 100; const good = lowerBetter ? p < 0 : p > 0; const c = Math.abs(p) < 3 ? '#64748b' : good ? '#15803d' : '#b91c1c';
+    return `<b style="color:${c}">${p > 0 ? '▲' : p < 0 ? '▼' : '='} ${Math.abs(p).toFixed(0)}%</b>`; };
+  const ST = DD.same_time;
+  const cmpRow = (l, a, b, fmt, lowerBetter, note = '') => `<tr><td>${l}${note ? ` <small class="m">${note}</small>` : ''}</td><td><b>${a == null ? '—' : fmt(a)}</b></td><td>${b == null ? '—' : fmt(b)}</td><td>${delta(a, b, lowerBetter)}</td></tr>`;
+  const pLbl = isToday ? `مبارح لنفس الساعة (${ST?.at || ''})` : nDays === 1 ? 'اليوم اللي قبله' : `الـ${nDays} أيام اللي قبلها`;
+  const cmpHtml = DD.error ? `<div class="card err" style="margin-bottom:10px">⚠️ المقارنة ما اشتغلت: ${esc(DD.error)}</div>` : `<div class="card" style="margin-bottom:10px"><h2>📈 مقارنة بـ${pLbl}</h2><table class="tbl">
+      <tr><th></th><th>الفترة هاي</th><th>${pLbl}</th><th>الفرق</th></tr>
+      ${isToday && ST ? cmpRow('الطلبات', ST.today.orders, ST.yesterday.orders, n => n) + cmpRow('المبيعات', ST.today.goods, ST.yesterday.goods, n => n2(n) + ' د') + cmpRow('محادثات من إعلانات', ST.today.convs, ST.yesterday.convs, n => n)
+        + cmpRow('الصرف', cur.spend, sumR(dayAdd(today(), -1), dayAdd(today(), -1)).spend, usd, false, '(مقابل مبارح كامل)')
+        : cmpRow('الصرف', cur.spend, prv.spend, usd) + cmpRow('رسائل ميتا', cur.msgs, prv.msgs, n => n) + cmpRow('الطلبات', cur.orders, prv.orders, n => n) + cmpRow('المبيعات', cur.goods, prv.goods, n => n2(n) + ' د')
+        + cmpRow('كلفة الطلب', cur.cpa, prv.cpa, n => n2(n) + ' د', true) + cmpRow('من رسالة لطلب', cur.conv, prv.conv, n => n.toFixed(1) + '%')}
+    </table>${(() => {
+      const L = (DD.days || []).filter(d => d.day >= t14 && d.day <= today()); if (!L.length) return '';
+      const mx = Math.max(1, ...L.map(d => d.orders));
+      const w7 = sumR(dayAdd(today(), -6), today()), p7 = sumR(dayAdd(today(), -13), dayAdd(today(), -7));
+      return `<h2 style="margin-top:14px">📊 النمو: آخر 7 أيام مقابل الـ7 اللي قبلها</h2><div class="row" style="gap:16px;flex-wrap:wrap;margin-bottom:8px">
+        <span>الطلبات: <b>${w7.orders}</b> مقابل ${p7.orders} ${delta(w7.orders, p7.orders)}</span><span>المبيعات: <b>${n2(w7.goods)} د</b> مقابل ${n2(p7.goods)} ${delta(w7.goods, p7.goods)}</span>
+        <span>الصرف: <b>${usd(w7.spend)}</b> مقابل ${usd(p7.spend)} ${delta(w7.spend, p7.spend)}</span><span>كلفة الطلب: <b>${w7.cpa == null ? '—' : n2(w7.cpa) + ' د'}</b> مقابل ${p7.cpa == null ? '—' : n2(p7.cpa)} ${delta(w7.cpa, p7.cpa, true)}</span></div>
+        <table class="tbl"><tr><th>اليوم</th><th>الطلبات</th><th></th><th>المبيعات</th><th>الصرف</th><th>كلفة الطلب</th></tr>
+        ${L.slice().reverse().map(d => `<tr><td>${d.day.slice(5)}${d.day === today() ? ' <small class="m">(لهلأ)</small>' : ''}</td><td><b>${d.orders}</b></td><td style="width:35%"><div style="height:8px;border-radius:4px;background:#16a34a;width:${Math.round(d.orders / mx * 100)}%"></div></td><td>${n2(d.goods)} د</td><td>${usd(d.spend)}</td><td>${d.cpa == null ? '—' : n2(d.cpa) + ' د'}</td></tr>`).join('')}</table>`;
+    })()}</div>`;
   return `<div class="head"><h1>📊 الإعلانات والمبيعات</h1><span class="sp"></span>
       ${quick.map(([l, f, to]) => `<button class="btn sm ${S.adsFrom === f && S.adsTo === to ? 'pri' : ''}" data-act="adsRange" data-f="${f}" data-t="${to}">${l}</button>`).join('')}
       <input type="date" id="adsFrom" value="${S.adsFrom}" style="width:auto;margin:0"> <span class="m">لـ</span> <input type="date" id="adsTo" value="${S.adsTo}" style="width:auto;margin:0"></div>
@@ -667,6 +698,7 @@ async function vAds() {
       ${kpi('الصرف', usd(t.spend), n2(t.spend_jd) + ' د')}${kpi('المحادثات من الإعلانات', t.convs)}${kpi('الطلبات', t.orders, [R.no_ad?.orders ? 'منها ' + R.no_ad.orders + ' بدون رابط إعلان' : '', t.cancelled ? t.cancelled + ' ملغي' : ''].filter(Boolean).join(' · '))}
       ${kpi('كلفة الطلب', t.cpa == null ? '—' : n2(t.cpa) + ' د', 'الحد: ' + tgt)}${kpi('🤖 كلفة البوت (توكنز)', usd(t.ai_usd || 0), n2(t.ai_jd || 0) + ' د' + (t.ai_replies ? ' · ' + t.ai_replies + ' رد' : ''))}
 </div>
+    ${cmpHtml}
     <div class="card" style="margin-bottom:10px"><h2>💰 المصاريف والأرباح (الربح الحقيقي)</h2><table class="tbl">
       <tr><td>المبيعات المؤكدة</td><td>${n2(t.goods)} د <small class="m">(${t.orders} طلب)</small></td></tr>
       <tr><td>اللي بينسلم منها (${n2(RS.deliver_pct)}%)</td><td><b>${n2(t.goods * RP)} د</b> <small class="m">(~${n2(t.orders * RP)} طلب)</small></td></tr>
